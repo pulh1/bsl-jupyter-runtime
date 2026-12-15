@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from onec_runtime.bsl import LoweringMode, SemanticNotebookLowerer, WorkerExport
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.errors import ProtocolError
 from onec_runtime_jupyter.extension import MACHINE_MIME_TYPE, _display_reply
 from onec_runtime.runtime_models import (

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from onec_runtime.bsl.diagnostics import NormalizedDiagnostic
-
 if TYPE_CHECKING:
+    from onec_runtime.bsl.diagnostics import NormalizedDiagnostic
     from onec_runtime.capture_evaluation import (
         CaptureEvaluationKind,
         CaptureFailureDiagnostic,

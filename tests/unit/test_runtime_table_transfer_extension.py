@@ -4,7 +4,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from onec_runtime.bsl import SemanticNotebookLowerer
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 
 
 WORKSPACE = Path(__file__).resolve().parents[2]

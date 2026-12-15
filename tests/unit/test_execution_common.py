@@ -1,7 +1,7 @@
 """Mode-independent parsing shared by future execution policies."""
 
 from onec_runtime.bsl import DiagnosticStage
-from onec_runtime.bsl.lexer import BslLexError
+from onec_runtime.bsl.language.lexer import BslLexError
 from onec_runtime.bsl.source_maps import SourceUnitKind, SourceUnitRef, source_sha256
 from onec_runtime.execution.common import NotebookCommonParser
 from onec_runtime.execution.contracts import CommonCell, SourceDiagnostic

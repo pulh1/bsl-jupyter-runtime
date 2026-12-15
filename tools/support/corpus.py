@@ -168,3 +168,19 @@ def select_module_sample(root: Path, *, fraction: float = 0.10) -> ModuleSample:
         target_modules=len(selected),
         selected=tuple(selected),
     )
+
+
+def _blank_directive_line(line: str) -> str:
+    if line.endswith("\r\n"):
+        return "\r\n"
+    if line.endswith("\n") or line.endswith("\r"):
+        return line[-1]
+    return ""
+
+
+def preprocess_server_source(source: str) -> str:
+    """Strip directive lines for corpus experiments, not for runtime execution."""
+    return "".join(
+        _blank_directive_line(line) if line.lstrip().startswith(("#", "&")) else line
+        for line in source.splitlines(keepends=True)
+    )

@@ -22,13 +22,8 @@ from onec_runtime.bsl.diagnostics import (
     remap_worker_runtime_diagnostic,
     remap_worker_stage_diagnostic,
 )
-from onec_runtime.bsl.lexer import BslLexError, tokenize
-from onec_runtime.bsl.parser_target import BslParseError, PythonParserTarget
-from onec_runtime.bsl.semantic_lowering import (
-    LoweringMode,
-    SemanticLoweringError,
-    SemanticNotebookLowerer,
-)
+from onec_runtime.bsl.language.lexer import BslLexError, tokenize
+from onec_runtime.bsl.language.parser_target import BslParseError, PythonParserTarget
 from onec_runtime.bsl.source_maps import (
     MappedSource,
     SourceArtifactKind,
@@ -712,26 +707,23 @@ def test_source_errors_have_stable_codes_and_half_open_spans() -> None:
 
     target = PythonParserTarget.from_generated()
     with pytest.raises(BslParseError) as parsed:
-        target.parse_ast("Результат = ;", "БлокНоутбука")
+        target.parse_tokens_ast(tokenize("Результат = ;"), "БлокНоутбука")
     assert parsed.value.code == "unexpected_token"
     assert parsed.value.span == SourceSpan(12, 12)
     assert "Unexpected" in str(parsed.value)
 
-    with pytest.raises(SemanticLoweringError) as lowered:
-        SemanticNotebookLowerer(target).lower(
-            "Значение;",
-            mode=LoweringMode.MAIN,
-        )
-    assert lowered.value.code == "bare_access_chain_statement"
-    assert lowered.value.span == SourceSpan(0, 8)
-    assert "at 0" in str(lowered.value)
+    with pytest.raises(BslParseError) as bare:
+        target.parse_tokens_ast(tokenize("Значение;"), "БлокНоутбука")
+    assert bare.value.code == "unexpected_token"
+    assert bare.value.span == SourceSpan(8, 8)
+    assert "at 8" in str(bare.value)
 
 
 def test_deterministic_parse_error_normalizes_through_exact_input() -> None:
     source = "Результат = ;"
     target = PythonParserTarget.from_generated()
     with pytest.raises(BslParseError) as raised:
-        target.parse_ast(source, "БлокНоутбука")
+        target.parse_tokens_ast(tokenize(source), "БлокНоутбука")
 
     diagnostic = normalize_source_error(
         raised.value,

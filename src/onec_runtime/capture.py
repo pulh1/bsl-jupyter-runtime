@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from onec_runtime.bsl.lexer import KEYWORDS
+from onec_runtime.bsl.language.lexer import KEYWORDS
 from onec_runtime.experiment import bsl_string_literal
 
 

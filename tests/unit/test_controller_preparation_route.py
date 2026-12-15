@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 from arbiter_test_cleanup import confirm_test_server_terminated
 
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.source_maps import SourceUnitKind, SourceUnitRef, source_sha256
 from onec_runtime.execution.arbiter import (
     ArbiterBusy, CancelledBeforeEffect, OutcomeUnknown, RdbgArbiter, ReadyForPolicy,

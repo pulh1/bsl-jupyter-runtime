@@ -8,7 +8,7 @@ from threading import Lock
 from typing import TypeAlias
 from weakref import WeakKeyDictionary
 
-from onec_runtime.bsl.module_syntax import MethodSyntaxInfo
+from onec_runtime.bsl.language.module_syntax import MethodSyntaxInfo
 from onec_runtime.capture_evaluation import CaptureStatus
 from onec_runtime.capture_inspection import DebugFrame, RuntimeFrameMarker, StackPage
 from onec_runtime.capture_values import (

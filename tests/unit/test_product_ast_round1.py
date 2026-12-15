@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from onec_runtime.bsl import LoweringMode, SemanticNotebookLowerer
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.execution.message_collector import with_message_collector
 
 
@@ -27,7 +28,7 @@ def test_message_wrapper_parses_and_preserves_the_cell_result(
         "__onec_cell_messages_7_3",
     ).text
 
-    parser_target.parse(wrapped, "БлокНоутбука")
+    parser_target.parse_tokens_ast(tokenize(wrapped), "БлокНоутбука")
     assert "Наконец" not in wrapped
     assert "Исключение" in wrapped
     assert "РезультатИнструкции = СтрСоединить" not in wrapped
@@ -39,7 +40,7 @@ def test_parser_target_instances_do_not_share_generated_parser_state(
 ) -> None:
     second = parser_target.new_instance()
 
-    assert second.metadata == parser_target.metadata
+    assert second.manifest is parser_target.manifest
     assert second.generated_parser is not parser_target.generated_parser
 
 

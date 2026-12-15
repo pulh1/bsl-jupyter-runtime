@@ -8,7 +8,7 @@ from IPython.core.completer import (
     context_matcher,
 )
 
-from onec_runtime.bsl.lexer import BslLexError, tokenize
+from onec_runtime.bsl.language.lexer import BslLexError, tokenize
 
 
 _MATCHER_ATTRIBUTE = "_onec_runtime_completion_matcher"

@@ -1,0 +1,75 @@
+# BSL sources, language and static compilation
+
+Static compilation ends at `BslCompiler.compile(source, source_ref)` returning a
+`CompiledCell` or a `CompilationDiagnostic`. The compiler takes no session snapshot
+and retains no compiled cells. A future session cache belongs to the session owner.
+
+## Ownership and dependencies
+
+The table lists allowed project dependencies. Rows may use their own layer.
+Keep the module graph acyclic, including local and type-only imports.
+
+| Owner | Responsibility | May also import |
+| --- | --- | --- |
+| `source/coordinates.py` | Spans, directed boundaries, physical lines and offsets | No project modules |
+| `source/artifacts.py` | Source identity, revision, digest and exact original text | `source.coordinates` |
+| `source/mapping.py` | Segments, maps, hits, projections, builder and mapped text | `source.coordinates` |
+| `language/` | Lexer, generated grammar, access syntax, verified parser target and module syntax | `source` |
+| `compilation/cell/` | Cell syntax, lexical ownership, emission and static results | `language`, `source` |
+
+Import the owning module directly. Keep package initializers lightweight. The
+lazy exports in `bsl/__init__.py` serve external consumers. Using them inside
+these layers can reintroduce a runtime dependency.
+
+Flat modules here still serve the previous Worker, catalog and diagnostic paths.
+They may consume the static packages. Keep dependencies in that direction.
+Do not restore deleted modules or add compatibility shims for the old pipeline.
+Session state, binding against live names, Worker placement and generations,
+platform diagnostics, RDBG and clients stay outside the static packages.
+Keep test helpers in `tests/` and parser generation in `src/onec_runtime_build/`
+and `tools/`.
+
+## Contracts to preserve
+
+- Preserve `OriginalSource.text` exactly. Tokens, AST nodes and static diagnostics
+  address that revision. Offsets count Unicode code points from zero. Spans are
+  half-open. Lines and columns start at one. LF, CRLF and CR each end a physical
+  line and a line comment.
+- A `SourceMap` describes one transformation. Nonempty segments cover the output
+  exactly once. Input ranges may be skipped, repeated or reordered. A skipped
+  range represents deletion. Empty output has no segments.
+- Query a map with a nonempty span or a directed `Boundary`. A diagnostic may
+  carry an empty span. A point anchor needs a neighbor on its selected side.
+- The artifact owner orders maps from the observed text to the original.
+  Check adjacent lengths even for empty results. Preserve every contribution,
+  including mixed derived and synthetic origins. Reverse search returns candidate
+  positions. The debugger decides which lines can host breakpoints.
+- The LL(2) grammar validates the end of each simple statement. Read expression
+  and statement accesses through `language/access.py`. Only a direct name write
+  introduces a binding. Member names never introduce independent root reads.
+- Parse a cell once with an independent parser cursor. Resolve lexical ownership
+  across the whole scope before emission. Leave session-dependent choices in
+  the body template as placeholders.
+- `compiled_cell.py` owns the result types. `compiler.py` translates lexer and
+  parser errors. `semantics.py` reports violations at their source spans.
+  Both the body template and each `MethodDecl.executable` map to the complete
+  original cell, including after method extraction and newline normalization.
+  Worker assembly places these executable methods separately.
+
+## Verification
+
+Run these from the repository root. Start with the affected group.
+
+- Dependencies and clean imports — `uv run python -m pytest tests/unit/test_bsl_architecture.py tests/unit/test_bsl_runtime_import_closure.py -q`
+- Coordinates and maps — `uv run python -m pytest tests/unit/test_bsl_source_coordinates.py -q`
+- Cell compiler — `uv run python -m pytest tests/unit/test_bsl_static_syntax.py tests/unit/test_bsl_static_semantics.py tests/unit/test_bsl_body_template.py tests/unit/test_bsl_worker_method_emission.py tests/unit/test_bsl_static_compiler.py -q`
+- Language and packaging — `uv run python -m pytest tests/unit/test_bsl_combined_grammar.py tests/unit/test_bsl_parser_regressions.py tests/unit/test_bsl_generated_packaging.py tests/unit/test_module_syntax_registry.py -q`
+
+Regenerate the parser only with `uv run python tools/generate_bsl_semantic_parser.py --write`.
+Verify it with `uv run python tools/generate_bsl_semantic_parser.py --check`.
+Use the pinned parser generator under `tests/fixtures/parsergen` by default.
+
+When a layer changes, update this table and the dependency tests together.
+The AST checks cover direct imports and literal dynamic imports. The clean
+process tests check what actually loads. Follow the repository guidance for
+the offline suite and opt-in live acceptance.

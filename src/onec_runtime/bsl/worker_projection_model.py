@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from enum import IntFlag
 import re
 
-from onec_runtime.bsl.source_maps import SourceSpan
-from onec_runtime.bsl.module_syntax import ModuleSyntaxIndex
+from onec_runtime.bsl.source.coordinates import SourceSpan
+from onec_runtime.bsl.language.module_syntax import ModuleSyntaxIndex
 
 
 class BareNameKind(IntFlag):

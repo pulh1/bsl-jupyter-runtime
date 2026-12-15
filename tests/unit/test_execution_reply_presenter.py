@@ -1,7 +1,7 @@
 """Pipeline diagnostics retain the established RuntimeReply contract."""
 
 from onec_runtime.bsl.diagnostics import DiagnosticStage, VisibleSourceContext
-from onec_runtime.bsl.lexer import BslLexError
+from onec_runtime.bsl.language.lexer import BslLexError
 from onec_runtime.bsl.source_maps import SourceSpan, SourceUnitKind, SourceUnitRef, mapped_visible_source, source_sha256
 from onec_runtime.execution.contracts import CommonCell, SourceDiagnostic, Unavailable
 from onec_runtime.execution.pipeline import CellExecutionPipeline

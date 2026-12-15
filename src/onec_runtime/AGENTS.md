@@ -4,4 +4,4 @@ Keep runtime state, operation lifecycle, RDBG capture, BSL compilation, Worker g
 
 Preserve single-writer operation semantics and capture fences. CAPTURE inspection requires the exact operation, route, frame, and target to remain valid. A detached waiter, failed cell, or elapsed poll interval does not prove target loss; do not report Stop success or mark the target lost without confirmed exit evidence. Changes to diagnostics, stack frames, or materialization must preserve private-data redaction and bounded results. For a behavior change, run focused `tests/unit` cases and relevant integration contract tests; live 1C qualification remains opt-in.
 
-`bsl/generated_semantic_parser.py` is generated. Use `tools/generate_bsl_semantic_parser.py` and the configured parser-generator source; do not hand-edit the generated file.
+For BSL package boundaries, source-map invariants and focused checks, see [bsl/AGENTS.md](bsl/AGENTS.md). `bsl/language/generated_semantic_parser.py` is generated. Use `tools/generate_bsl_semantic_parser.py` and the configured parser-generator source; do not hand-edit the generated file.

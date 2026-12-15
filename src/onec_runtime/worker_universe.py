@@ -19,7 +19,7 @@ from onec_runtime.bsl.diagnostics import (
     parse_platform_diagnostic,
     remap_worker_stage_diagnostic,
 )
-from onec_runtime.bsl.lexer import KEYWORDS
+from onec_runtime.bsl.language.lexer import KEYWORDS
 from onec_runtime.bsl.module_universe import (
     DependencyUse,
     LoweredWorkerModule,

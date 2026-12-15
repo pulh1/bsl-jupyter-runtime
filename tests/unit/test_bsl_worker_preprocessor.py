@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import sys
+
 import pytest
 
-from onec_runtime.bsl.lexer import tokenize
+from onec_runtime.bsl.language.lexer import tokenize
 from onec_runtime.bsl.worker_preprocessor import (
     WorkerPreprocessorError,
     select_server_effective_tokens,
@@ -14,6 +16,19 @@ def _selected_texts(source: str) -> tuple[str, ...]:
     selected = select_server_effective_tokens(source, tokens)
     assert all(any(token is original for original in tokens) for token in selected)
     return tuple(token.text for token in selected)
+
+
+def test_nested_condition_reports_recursion_at_the_expression_cursor() -> None:
+    depth = sys.getrecursionlimit()
+    expression = "(" * depth + "Сервер" + ")" * depth
+    source = f"#Если {expression} Тогда\nX = 1;\n#КонецЕсли"
+    with pytest.raises(WorkerPreprocessorError) as caught:
+        _selected_texts(source)
+
+    assert caught.value.code == "parser_recursion_limit"
+    point = caught.value.span
+    assert source.index("(") < point.start == point.end < source.index("Сервер")
+    assert sys.getrecursionlimit() == depth
 
 
 def test_selects_nested_server_branch_and_retains_decorations() -> None:

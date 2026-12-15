@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Protocol, cast
 
 from onec_runtime.bsl.diagnostics import DiagnosticStage, VisibleSourceContext
-from onec_runtime.bsl.lexer import BslLexError
-from onec_runtime.bsl.parser_target import BslParseError
+from onec_runtime.bsl.language.lexer import BslLexError
+from onec_runtime.bsl.language.parser_target import BslParseError
 from onec_runtime.bsl.semantic_lowering import SemanticLoweringError
 from onec_runtime.execution.capture.preparation import CaptureCellPreparer
 from onec_runtime.execution.contracts import (

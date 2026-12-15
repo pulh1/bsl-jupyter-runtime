@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Callable
 from uuid import uuid4
 
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.errors import ProtocolError
 from onec_runtime.execution.arbiter import EvaluationSession, RdbgArbiter, RouteToken
 from onec_runtime.execution.capture.cell_evaluator import CaptureCellEvaluator

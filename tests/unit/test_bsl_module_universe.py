@@ -35,7 +35,7 @@ from onec_runtime.bsl.module_universe import (
     dependency_export_name,
     lower_worker_module,
 )
-from onec_runtime.bsl.parser_target import PythonParserTarget, parse_raw_module
+from onec_runtime.bsl.language.parser_target import PythonParserTarget, parse_raw_module
 from onec_runtime.performance_profile import PhaseRecorder
 
 

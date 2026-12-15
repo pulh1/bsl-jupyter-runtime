@@ -15,12 +15,10 @@ root_location = str(ROOT)
 if root_location not in sys.path:
     sys.path.insert(0, root_location)
 
-from onec_runtime.bsl import preprocess_server_source
 from tools.support.benchmark import TimingSummary, summarize_durations
-from onec_runtime.bsl.lexer import Token, tokenize
-from onec_runtime.bsl.parser_target import PythonParserTarget
-from tools.grammar_corpus_spike import build_combined_development_target
-from tools.support.corpus import select_module_sample
+from onec_runtime.bsl.language.lexer import Token, tokenize
+from onec_runtime_build.parser_target_development import build_combined_development_target
+from tools.support.corpus import preprocess_server_source, select_module_sample
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,8 +88,9 @@ def main() -> None:
     args = parser.parse_args()
 
     selection = select_module_sample(args.source_root, fraction=args.fraction)
-    target = build_combined_development_target(args.grammar, args.parsergen_src)
-    entrypoint = target.ENTRYPOINTS["module"]
+    development = build_combined_development_target(args.grammar, args.parsergen_src)
+    target = development.generated_target()
+    entrypoint = dict(development.manifest.entrypoints)["module"]
     modules: list[ModuleInput] = []
     for relative in selection.selected:
         source = preprocess_server_source(
@@ -116,14 +115,14 @@ def main() -> None:
         generated_error = None
         interpreted_error = None
         try:
-            target.parse_tokens(module.tokens, entrypoint)
+            target.parse_tokens_ast(module.tokens, entrypoint)
         except Exception as caught:
             generated_error = f"{type(caught).__name__}: {caught}"
             generated_failures.append(
                 {"module": module.relative, "error": generated_error}
             )
         try:
-            target.recognize_tokens_interpreted(module.tokens, entrypoint)
+            development.recognize_tokens_interpreted(module.tokens, entrypoint)
         except Exception as caught:
             interpreted_error = f"{type(caught).__name__}: {caught}"
             interpreted_failures.append(
@@ -133,31 +132,31 @@ def main() -> None:
             common.append(module)
 
     for module in common[: min(25, len(common))]:
-        target.parse_tokens(module.tokens, entrypoint)
-        target.recognize_tokens_interpreted(module.tokens, entrypoint)
+        target.parse_tokens_ast(module.tokens, entrypoint)
+        development.recognize_tokens_interpreted(module.tokens, entrypoint)
 
     generated_parser_only = _measure(
         common,
-        lambda module: target.parse_tokens(module.tokens, entrypoint),
+        lambda module: target.parse_tokens_ast(module.tokens, entrypoint),
     )
     interpreted_recognizer_only = _measure(
         common,
-        lambda module: target.recognize_tokens_interpreted(
+        lambda module: development.recognize_tokens_interpreted(
             module.tokens,
             entrypoint,
         ),
     )
     interpreted_tree_only = _measure(
         common,
-        lambda module: target.parse_tokens_interpreted(module.tokens, entrypoint),
+        lambda module: development.parse_tokens_interpreted(module.tokens, entrypoint),
     )
     generated_end_to_end = _measure(
         common,
-        lambda module: target.parse(module.source, entrypoint),
+        lambda module: target.parse_tokens_ast(tokenize(module.source), entrypoint),
     )
     interpreted_end_to_end = _measure(
         common,
-        lambda module: target.recognize_tokens_interpreted(
+        lambda module: development.recognize_tokens_interpreted(
             tokenize(module.source),
             entrypoint,
         ),
@@ -166,17 +165,17 @@ def main() -> None:
     small_source = "ГДФЛ = Расчет.Ндфл.Посчитать();"
     small_tokens = tuple(tokenize(small_source))
     generated_small = _microbenchmark(
-        lambda: target.parse_tokens(small_tokens, entrypoint),
+        lambda: target.parse_tokens_ast(small_tokens, entrypoint),
         iterations=args.micro_iterations,
         repeats=args.micro_repeats,
     )
     interpreted_small = _microbenchmark(
-        lambda: target.recognize_tokens_interpreted(small_tokens, entrypoint),
+        lambda: development.recognize_tokens_interpreted(small_tokens, entrypoint),
         iterations=args.micro_iterations,
         repeats=args.micro_repeats,
     )
     interpreted_tree_small = _microbenchmark(
-        lambda: target.parse_tokens_interpreted(small_tokens, entrypoint),
+        lambda: development.parse_tokens_interpreted(small_tokens, entrypoint),
         iterations=args.micro_iterations,
         repeats=args.micro_repeats,
     )
@@ -200,12 +199,12 @@ def main() -> None:
         },
         "parser_inputs": {
             "grammar_path": str(args.grammar.resolve()),
-            "grammar_source_sha256": sha256(args.grammar.read_bytes()).hexdigest(),
-            "parser_identity_sha256": target.grammar_sha256,
-            "lookahead": target.lookahead,
-            "validation_warnings": target.validation_warnings,
+            "grammar_source_sha256": target.manifest.grammar_source_sha256,
+            "parser_identity_sha256": target.manifest.identity_sha256,
+            "lookahead": development.manifest.lookahead,
+            "validation_warnings": development.validation_warnings,
             "generated_module_sha256": sha256(
-                target.generated_source.encode("utf-8")
+                development.generated_source.encode("utf-8")
             ).hexdigest(),
         },
         "selection": asdict(selection),

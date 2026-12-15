@@ -12,7 +12,7 @@ from contextlib import AbstractContextManager, nullcontext
 from math import isfinite
 from typing import Callable, Protocol
 
-from onec_runtime.bsl.module_syntax import ModuleSyntaxRegistry
+from onec_runtime.bsl.language.module_syntax import ModuleSyntaxRegistry
 from onec_runtime.capture_inspection import (
     DebugFrame, LocalStackAdapter, ResolvedFrameSource, StackDescriptor,
 )

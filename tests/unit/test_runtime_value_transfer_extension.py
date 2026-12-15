@@ -5,7 +5,7 @@ import re
 from xml.etree import ElementTree
 
 from onec_runtime.bsl import SemanticNotebookLowerer
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.compact_table_backend import build_compact_transfer_instruction
 from onec_runtime.table_materialization import ReferencePolicy
 from onec_runtime.value_materialization import MaterializationOptions

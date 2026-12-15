@@ -15,7 +15,8 @@ from onec_runtime.bsl import (
     VisibleSourceContext, WorkerExport,
 )
 from onec_runtime.bsl.notebook_cells import split_notebook_cell
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.config import RuntimeConfig
 from onec_runtime.execution.capture.policy import CaptureCellPolicy
 from onec_runtime.execution.capture.scope import CaptureScope
@@ -205,7 +206,7 @@ def test_mixed_cell_stages_worker_intent_and_defers_main_statement_until_activat
     assert deferred is not None
     assert "Посчитать()" in deferred.lowering.source
     assert "RuntimeWorker" in deferred.lowering.source
-    PARSER.parse(deferred.lowering.source, "БлокНоутбука")
+    PARSER.parse_tokens_ast(tokenize(deferred.lowering.source), "БлокНоутбука")
 
 
 def test_method_only_cell_stages_worker_without_main_statement() -> None:

@@ -2354,9 +2354,9 @@ def test_parser_failure_is_failed_operation_without_backend_target_call(
         def execute_bsl(self, source: str) -> BackendExecution:
             from onec_runtime_mcp.agent.contracts import StateChanged
             from onec_runtime.bsl import DiagnosticStage, normalize_source_error
-            from onec_runtime.bsl.lexer import BslLexError
+            from onec_runtime.bsl.language.lexer import BslLexError
             from onec_runtime.bsl.notebook_cells import split_notebook_cell
-            from onec_runtime.bsl.parser_target import BslParseError, PythonParserTarget
+            from onec_runtime.bsl.language.parser_target import BslParseError, PythonParserTarget
             from onec_runtime.bsl.source_maps import (
                 SourceUnitKind,
                 SourceUnitRef,

@@ -6,11 +6,13 @@ from bisect import bisect_left
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
 
-from onec_runtime.bsl import generated_semantic_parser as generated
-from onec_runtime.bsl.lexer import Token, tokenize
-from onec_runtime.bsl.parser_target import BslParseError, PythonParserTarget
-from onec_runtime.bsl.source_maps import LineIndex, SourceSpan, source_sha256
-from onec_runtime.bsl.module_syntax import MethodSyntaxInfo, ModuleSyntaxIndex
+from onec_runtime.bsl.language import generated_semantic_parser as generated
+from onec_runtime.bsl.language.access import direct_target, identifier
+from onec_runtime.bsl.language.lexer import Token, tokenize
+from onec_runtime.bsl.language.parser_target import BslParseError, PythonParserTarget
+from onec_runtime.bsl.source.artifacts import source_sha256
+from onec_runtime.bsl.source.coordinates import LineIndex, SourceSpan
+from onec_runtime.bsl.language.module_syntax import MethodSyntaxInfo, ModuleSyntaxIndex
 from onec_runtime.bsl.worker_preprocessor import select_server_effective_tokens
 from onec_runtime.bsl.worker_projection_model import (
     BareName,
@@ -24,16 +26,14 @@ from onec_runtime.performance_profile import PhaseRecorder
 _IGNORED = 0
 _ONE = 1
 _MANY = 2
-_POSTFIX = 3
-_HOT = 4
-_CARRIER = 5
+_HOT = 3
 
 # Every generated dataclass field is explicit: typed semantic child edge,
-# direct hot-path responsibility, linked carrier, or intentionally ignored
+# direct hot-path responsibility, or intentionally ignored
 # scalar/non-fact field. Field order mirrors the generated dataclasses.
 _NODE_FIELD_SCHEMA: dict[str, tuple[tuple[str, int], ...]] = {
     "Module": (("Declarations", _MANY), ("Elements", _ONE), ("span", _IGNORED)),
-    "ModuleElements": (("Item", _CARRIER), ("Rest", _CARRIER), ("span", _IGNORED)),
+    "ModuleElements": (("Items", _MANY), ("span", _IGNORED)),
     "NotebookCell": (("Elements", _ONE), ("span", _IGNORED)),
     "ModuleVariableDeclaration": (("Variables", _MANY), ("span", _IGNORED)),
     "ModuleVariable": (("Name", _IGNORED), ("Export", _IGNORED), ("span", _IGNORED)),
@@ -61,7 +61,7 @@ _NODE_FIELD_SCHEMA: dict[str, tuple[tuple[str, int], ...]] = {
     "AnnotationParameters": (("Items", _MANY), ("span", _IGNORED)),
     "NamedAnnotationParameter": (("Name", _IGNORED), ("Value", _ONE), ("span", _IGNORED)),
     "PositionalAnnotationParameter": (("Value", _ONE), ("span", _IGNORED)),
-    "CodeBlock": (("First", _CARRIER), ("Rest", _CARRIER), ("span", _IGNORED)),
+    "CodeBlock": (("Items", _MANY), ("span", _IGNORED)),
     "LabeledStatement": (("Label", _IGNORED), ("Statement", _ONE), ("span", _IGNORED)),
     "Label": (("Name", _IGNORED), ("span", _IGNORED)),
     "ContinueStatement": (("span", _IGNORED),),
@@ -74,26 +74,23 @@ _NODE_FIELD_SCHEMA: dict[str, tuple[tuple[str, int], ...]] = {
     "ElseIfClause": (("Condition", _ONE), ("Body", _ONE), ("span", _IGNORED)),
     "ElseClause": (("Body", _ONE), ("span", _IGNORED)),
     "WhileStatement": (("Condition", _ONE), ("Body", _ONE), ("span", _IGNORED)),
-    "ForEachStatement": (
-        ("Variable", _HOT), ("Iterable", _HOT), ("Body", _HOT),
-        ("span", _IGNORED),
-    ),
-    "ForRangeStatement": (
-        ("Variable", _HOT), ("Start", _HOT), ("End", _HOT),
-        ("Body", _HOT), ("span", _IGNORED),
+    "ForStatement": (("Header", _ONE), ("Body", _ONE), ("span", _IGNORED)),
+    "ForEachHeader": (("Variable", _HOT), ("Iterable", _ONE), ("span", _IGNORED)),
+    "ForRangeHeader": (
+        ("Variable", _HOT), ("Start", _ONE), ("End", _ONE), ("span", _IGNORED),
     ),
     "TryStatement": (("TryBody", _ONE), ("ExceptBody", _ONE), ("span", _IGNORED)),
     "ReturnStatement": (("Value", _ONE), ("span", _IGNORED)),
     "RaiseStatement": (("Parameters", _ONE), ("span", _IGNORED)),
     "RaiseCallParameters": (
-        ("Arguments", _ONE), ("Postfix", _POSTFIX), ("Tail", _ONE),
+        ("Arguments", _ONE), ("Postfix", _MANY), ("Tail", _ONE),
         ("span", _IGNORED),
     ),
     "ContinuedExpression": (
         ("PrefixOperators", _IGNORED), ("Primary", _ONE),
         ("Tail", _ONE), ("span", _IGNORED),
     ),
-    "PostfixedPrimary": (("Base", _ONE), ("Postfix", _POSTFIX), ("span", _IGNORED)),
+    "PostfixedPrimary": (("Base", _ONE), ("Postfix", _MANY), ("span", _IGNORED)),
     "ExpressionTail": (
         ("MultiplicativeOperators", _IGNORED),
         ("MultiplicativeOperands", _MANY),
@@ -106,28 +103,22 @@ _NODE_FIELD_SCHEMA: dict[str, tuple[tuple[str, int], ...]] = {
     "AddHandlerStatement": (("Event", _ONE), ("Handler", _ONE), ("span", _IGNORED)),
     "RemoveHandlerStatement": (("Event", _ONE), ("Handler", _ONE), ("span", _IGNORED)),
     "AwaitStatement": (("Value", _ONE), ("span", _IGNORED)),
-    "SimpleStatement": (("Target", _HOT), ("Value", _HOT), ("span", _IGNORED)),
-    "OrExpression": (("First", _HOT), ("Operands", _HOT), ("span", _IGNORED)),
-    "AndExpression": (("First", _HOT), ("Operands", _HOT), ("span", _IGNORED)),
-    "ComparisonExpression": (
-        ("First", _HOT), ("Operators", _IGNORED), ("Operands", _HOT),
-        ("span", _IGNORED),
+    "SimpleStatement": (("Head", _ONE), ("span", _IGNORED)),
+    "AccessStep": (
+        ("Head", _ONE), ("Indexes", _MANY), ("Value", _ONE),
+        ("Next", _ONE), ("span", _IGNORED),
     ),
-    "AdditiveExpression": (
-        ("First", _HOT), ("Operators", _IGNORED), ("Operands", _HOT),
-        ("span", _IGNORED),
+    "BinaryExpression": (
+        ("Left", _ONE), ("Operator", _IGNORED), ("Right", _ONE), ("span", _IGNORED),
     ),
-    "MultiplicativeExpression": (
-        ("First", _HOT), ("Operators", _IGNORED), ("Operands", _HOT),
-        ("span", _IGNORED),
-    ),
-    "UnaryExpression": (("Operators", _IGNORED), ("Value", _HOT), ("span", _IGNORED)),
-    "ParenthesizedExpression": (("Value", _ONE), ("Postfix", _POSTFIX), ("span", _IGNORED)),
-    "AccessChain": (("Root", _HOT), ("Arguments", _HOT), ("Postfix", _HOT), ("span", _IGNORED)),
-    "MemberAccess": (("Name", _IGNORED), ("Arguments", _ONE), ("span", _IGNORED)),
+    "UnaryExpression": (("Operators", _IGNORED), ("Value", _ONE), ("span", _IGNORED)),
+    "ParenthesizedExpression": (("Value", _ONE), ("Postfix", _MANY), ("span", _IGNORED)),
+    "AccessChain": (("Root", _ONE), ("Postfix", _MANY), ("span", _IGNORED)),
+    "MemberAccess": (("Member", _ONE), ("span", _IGNORED)),
+    "NameRef": (("Name", _IGNORED), ("span", _IGNORED)),
+    "MethodCall": (("Callee", _IGNORED), ("Arguments", _ONE), ("span", _IGNORED)),
     "IndexAccess": (("Index", _ONE), ("span", _IGNORED)),
-    "CallArguments": (("Items", _ONE), ("span", _IGNORED)),
-    "ArgumentList": (("Items", _MANY), ("span", _IGNORED)),
+    "CallArguments": (("Items", _MANY), ("span", _IGNORED)),
     "OmittedArgument": (("span", _IGNORED),),
     "NewExpression": (("Type", _IGNORED), ("Arguments", _ONE), ("span", _IGNORED)),
     "TernaryExpression": (("Condition", _ONE), ("Then", _ONE), ("Else", _ONE), ("span", _IGNORED)),
@@ -160,7 +151,7 @@ def _validate_node_field_schema(
             f"generated={sorted(actual_types)!r}, "
             f"classified={sorted(classified_types)!r}"
         )
-    valid_kinds = {_IGNORED, _ONE, _MANY, _POSTFIX, _HOT, _CARRIER}
+    valid_kinds = {_IGNORED, _ONE, _MANY, _HOT}
     for node_name, node_type in ast_classes.items():
         actual_fields = tuple(field.name for field in fields(node_type))
         classified = _NODE_FIELD_SCHEMA[node_name]
@@ -179,7 +170,7 @@ _TYPED_CHILD_EDGES: dict[type[object], tuple[tuple[str, int], ...]] = {
     generated.AST_CLASSES[node_name]: tuple(
         (field_name, kind)
         for field_name, kind in field_schema
-        if kind in {_ONE, _MANY, _POSTFIX}
+        if kind in {_ONE, _MANY}
     )
     for node_name, field_schema in _NODE_FIELD_SCHEMA.items()
 }
@@ -189,22 +180,6 @@ _TYPED_CHILD_EDGES: dict[type[object], tuple[tuple[str, int], ...]] = {
 class _ScopeFacts:
     declared_names: tuple[str, ...]
     bare_names: tuple[BareName, ...]
-
-
-def _linked_items(value: object) -> tuple[object, ...]:
-    """Flatten generated linked sequence nodes without recursive Python calls."""
-    result: list[object] = []
-    current = value
-    while isinstance(current, generated.ModuleElements):
-        if current.Item is not None:
-            result.append(current.Item)
-        current = current.Rest
-    if current is not None:
-        if isinstance(current, tuple):
-            result.extend(current)
-        else:
-            result.append(current)
-    return tuple(result)
 
 
 def _collect_scope_facts(roots: Iterable[object]) -> _ScopeFacts:
@@ -220,60 +195,16 @@ def _collect_scope_facts(roots: Iterable[object]) -> _ScopeFacts:
         value = stack.pop()
         value_type = type(value)
 
-        # These six precedence wrappers are over 60% of a real ZUP AST. Keep
-        # their typed edges at the front of the dispatch chain.
-        if (
-            value_type is generated.OrExpression
-            or value_type is generated.AndExpression
-            or value_type is generated.ComparisonExpression
-            or value_type is generated.AdditiveExpression
-            or value_type is generated.MultiplicativeExpression
-        ):
-            if value.Operands:
-                stack.extend(reversed(value.Operands))
-            if value.First is not None:
-                stack.append(value.First)
-            continue
-        if value_type is generated.UnaryExpression:
-            if value.Value is not None:
-                stack.append(value.Value)
-            continue
-        if (
-            value_type is generated.SimpleStatement
-            or value_type is generated.AccessChain
-        ):
+        if value_type in (generated.SimpleStatement, generated.AccessChain):
+            # Only the chain root is a bare name. The regular child walk below
+            # reaches arguments, indexes and assignment values in source order.
             if value_type is generated.SimpleStatement:
-                target = value.Target
-                if type(target) is not generated.AccessChain:
-                    raise TypeError(
-                        "generated SimpleStatement has an unsupported target"
-                    )
-                if value.Value is None:
-                    has_call = target.Arguments is not None or any(
-                        type(marker) is generated.MemberAccess
-                        and marker.Arguments is not None
-                        for marker in target.Postfix
-                    )
-                    if not has_call:
-                        raise BslParseError(
-                            "bare access-chain statement is forbidden at "
-                            f"{target.span.start}",
-                            span=target.span,
-                            code="bare_access_chain_statement",
-                        )
-                else:
-                    stack.append(value.Value)
-                direct_write = bool(
-                    value.Value is not None
-                    and target.Root
-                    and target.Arguments is None
-                    and not target.Postfix
-                )
+                target = identifier(value.Head.Head)
+                direct_write = direct_target(value) is not None
             else:
-                target = value
+                target = identifier(value.Root)
                 direct_write = False
-
-            name = str(target.Root)
+            name = str(target.Name)
             normalized = name.casefold()
             fact_kind = write_kind if direct_write else read_kind
             fact = names.get(normalized)
@@ -289,21 +220,6 @@ def _collect_scope_facts(roots: Iterable[object]) -> _ScopeFacts:
                     fact[2] = name
             sequence += 1
 
-            if not direct_write:
-                for marker in reversed(target.Postfix):
-                    if type(marker) is generated.MemberAccess:
-                        if marker.Arguments is not None:
-                            stack.append(marker.Arguments)
-                    elif type(marker) is generated.IndexAccess:
-                        stack.append(marker.Index)
-                    else:
-                        raise TypeError(
-                            "generated AccessChain has an unsupported postfix"
-                        )
-                if target.Arguments is not None:
-                    stack.append(target.Arguments)
-            continue
-
         if value_type is generated.Parameter:
             declared_names.add(str(value.Name).casefold())
             if value.Default is not None:
@@ -312,36 +228,9 @@ def _collect_scope_facts(roots: Iterable[object]) -> _ScopeFacts:
                 stack.extend(reversed(value.Decorations))
         elif value_type is generated.LocalVariableDeclaration:
             declared_names.update(str(name).casefold() for name in value.Names)
-        elif value_type is generated.ForEachStatement:
-            declared_names.add(str(value.Variable).casefold())
-            if value.Body is not None:
-                stack.append(value.Body)
-            if value.Iterable is not None:
-                stack.append(value.Iterable)
-        elif value_type is generated.ForRangeStatement:
-            declared_names.add(str(value.Variable).casefold())
-            if value.Body is not None:
-                stack.append(value.Body)
-            if value.End is not None:
-                stack.append(value.End)
-            if value.Start is not None:
-                stack.append(value.Start)
-        elif value_type is generated.CodeBlock:
-            items: list[object] = []
-            current: object = value
-            while isinstance(current, generated.CodeBlock):
-                if current.First is not None:
-                    items.append(current.First)
-                current = current.Rest
-            if current is not None:
-                items.append(current)
-            if items:
-                stack.extend(reversed(items))
-        elif value_type is generated.ModuleElements:
-            items = list(_linked_items(value))
-            if items:
-                stack.extend(reversed(items))
         else:
+            if value_type in (generated.ForEachHeader, generated.ForRangeHeader):
+                declared_names.add(str(value.Variable).casefold())
             child_edges = _TYPED_CHILD_EDGES.get(value_type)
             if child_edges is None:
                 raise TypeError(
@@ -353,20 +242,8 @@ def _collect_scope_facts(roots: Iterable[object]) -> _ScopeFacts:
                     continue
                 if edge_kind == _ONE:
                     stack.append(child)
-                elif edge_kind == _MANY:
-                    if child:
-                        stack.extend(reversed(child))
-                else:
-                    for marker in reversed(child):
-                        if type(marker) is generated.MemberAccess:
-                            if marker.Arguments is not None:
-                                stack.append(marker.Arguments)
-                        elif type(marker) is generated.IndexAccess:
-                            stack.append(marker.Index)
-                        else:
-                            raise TypeError(
-                                "generated expression has an unsupported postfix"
-                            )
+                elif child:
+                    stack.extend(reversed(child))
 
     ordered_names = sorted(names.items(), key=lambda item: (item[1][0], item[1][1]))
     result = tuple(
@@ -443,7 +320,7 @@ def project_full_ast_module(
     }
     module_roots: list[object] = []
     methods: list[generated.Method] = []
-    for item in _linked_items(root.Elements):
+    for item in root.Elements.Items:
         if isinstance(item, generated.Method):
             methods.append(item)
         else:
@@ -481,10 +358,10 @@ def project_full_ast_module(
 
 
 def _target_parser_identity(target: PythonParserTarget) -> tuple[str, str]:
-    package_sha256 = target.metadata.parsergen_package_sha256
+    package_sha256 = target.manifest.parsergen_package_sha256
     if package_sha256 is None:
         raise RuntimeError("full AST parser package identity is unavailable")
-    return target.metadata.parser_identity_sha256, package_sha256
+    return target.manifest.identity_sha256, package_sha256
 
 
 def full_ast_parser_identity() -> tuple[str, str]:
@@ -523,18 +400,8 @@ def parse_full_ast_module(
     return extract() if profiler is None else profiler.measure("ast_model_extract", extract)
 
 
-def parse_full_ast_projected_module(
-    source: str,
-    *,
-    profiler: PhaseRecorder | None = None,
-) -> ParsedModuleModel:
-    """Compatibility name for benchmarks that compare full AST with Worker."""
-    return parse_full_ast_module(source, profiler=profiler)
-
-
 __all__ = [
     "full_ast_parser_identity",
     "parse_full_ast_module",
-    "parse_full_ast_projected_module",
     "project_full_ast_module",
 ]

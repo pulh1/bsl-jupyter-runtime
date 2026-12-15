@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
+from threading import Barrier
 
 import pytest
 
@@ -47,7 +49,7 @@ def test_method_lookup_does_not_claim_a_signature_for_an_ambiguous_line(
 
 
 def _syntax_api():
-    from onec_runtime.bsl import module_syntax
+    from onec_runtime.bsl.language import module_syntax
 
     return module_syntax
 
@@ -131,6 +133,53 @@ def test_publication_is_immutable_and_rejects_conflicting_source_facts() -> None
     with pytest.raises(ValueError, match="conflict"):
         registry.publish(module, replace(index, methods=()))
     assert registry.get(module, index.source_sha256, index.parser_identity) is index
+
+
+def test_republished_facts_refresh_lru_and_conflicts_expire_with_the_entry() -> None:
+    syntax = _syntax_api()
+    registry = syntax.ModuleSyntaxRegistry(capacity=2)
+    module = syntax.ModuleIdentity("binding", "worker", "common", "A", "Module")
+    first, second, third = (
+        parse_full_ast_module(f"Procedure {name}() EndProcedure").syntax_index
+        for name in ("P", "Q", "R")
+    )
+    registry.publish(module, first)
+    registry.publish(module, second)
+    registry.publish(module, replace(first))
+    registry.publish(module, third)
+    assert registry.get(module, second.source_sha256, second.parser_identity) is None
+    assert registry.get(module, first.source_sha256, first.parser_identity) is first
+
+    replacement = replace(second, methods=())
+    registry.publish(module, replacement)
+    assert registry.get(module, second.source_sha256, second.parser_identity) is replacement
+
+
+def test_concurrent_publications_accept_equal_indexes_and_reject_conflicts() -> None:
+    syntax = _syntax_api()
+    registry = syntax.ModuleSyntaxRegistry()
+    module = syntax.ModuleIdentity("binding", "worker", "common", "A", "Module")
+    index = parse_full_ast_module("Procedure P() EndProcedure").syntax_index
+    other = replace(index, methods=())
+    candidates = (index, other, replace(index), replace(other))
+    ready = Barrier(len(candidates), timeout=10)
+
+    def publish(candidate):
+        ready.wait()
+        try:
+            registry.publish(module, candidate)
+        except ValueError as error:
+            assert "conflict" in str(error)
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=len(candidates)) as pool:
+        results = list(pool.map(publish, candidates))
+
+    winner = registry.get(module, index.source_sha256, index.parser_identity)
+    assert any(winner is candidate for candidate in candidates)
+    assert results.count(True) == 2
+    assert results == [candidate == winner for candidate in candidates]
 
 
 def test_index_rejects_unordered_overlapping_methods_and_mutable_provenance() -> None:

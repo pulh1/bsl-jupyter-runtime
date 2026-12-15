@@ -4,12 +4,13 @@ from dataclasses import dataclass
 import keyword
 from typing import Mapping
 
-from .direct_render_analysis import analyze_direct_render
+from .direct_render_analysis import ParserExecutionPlan, plan_execution, verify_execution_plan
 from .model import NonterminalCall
 from .parser_ir import (
     AppendCollection,
     AssignConstant,
     BindScalar,
+    BoundValue,
     ConcatScalar,
     ConstructNode,
     Dispatch,
@@ -20,13 +21,14 @@ from .parser_ir import (
     Operation,
     OptionalBranch,
     ParseBranchValue,
-    ParseSymbol,
     ParserIr,
     RepeatLoop,
     ResolvedRegion,
     WrapOptional,
     WrapValue,
 )
+from .recursion_plan import IrSite, child_site
+from .result_analysis import ResultAnalysis, analyze_results
 from .source_model import (
     SourceBinding,
     SourceGrammar,
@@ -76,25 +78,34 @@ def generate_python_semantic_parser(
     source: SourceGrammar,
     parser_ir: ParserIr,
     entrypoints: Mapping[str, str],
+    *,
+    plan: ParserExecutionPlan | None = None,
 ) -> GeneratedPythonSemanticParser:
     """Generate Python AST classes from canonical semantic Parser IR."""
     if source != parser_ir.source_grammar:
         raise ValueError("source grammar does not match Parser IR")
     _validate_python_call_contract(source)
     _validate_entrypoints(parser_ir, entrypoints)
-    schema = _SchemaBuilder(parser_ir).build()
+    if plan is None:
+        plan = plan_execution(parser_ir)
+    else:
+        verify_execution_plan(parser_ir, plan)
+    results = analyze_results(parser_ir, plan)
+    schema = _SchemaBuilder(parser_ir, results).build()
     from .python_direct_codegen import render_direct_python_module
 
-    return GeneratedPythonSemanticParser(
-        render_direct_python_module(
-            source,
-            parser_ir,
-            entrypoints,
-            schema,
-            analyze_direct_render(parser_ir),
-        ),
-        schema,
-    )
+    module_text = render_direct_python_module(source, parser_ir, entrypoints, schema, plan)
+    # Deep plans can hit either Python's static block limit (nested loops)
+    # or its indentation limit. Include method and loop scaffolding, and let
+    # the running compiler decide only for unusually deep generated code.
+    if "\n" + "    " * 20 in module_text:
+        try:
+            compile(module_text, "<generated-semantic-parser>", "exec", dont_inherit=True)
+        except SyntaxError as error:
+            raise ValueError(
+                f"Python target cannot compile the execution plan at line {error.lineno}: {error.msg}"
+            ) from error
+    return GeneratedPythonSemanticParser(module_text, schema)
 
 
 def _generate_direct_python_semantic_parser(
@@ -152,184 +163,87 @@ def _validate_entrypoints(
 
 
 class _SchemaBuilder:
-    def __init__(self, parser_ir: ParserIr) -> None:
+    def __init__(self, parser_ir: ParserIr, results: ResultAnalysis) -> None:
         self.parser_ir = parser_ir
-        self.productions_by_name = {
-            item.name: item for item in parser_ir.productions
-        }
-        self.order: list[str] = []
+        self.results = results
         self.fields: dict[str, list[AstFieldSchema]] = {}
+        self.bindings: list[tuple[str | None, str | None, str]] = []
 
     def build(self) -> tuple[AstNodeSchema, ...]:
         for production in self.parser_ir.productions:
             for alternative in production.alternatives:
-                self._discover_constructors(alternative.operations)
-        for production in self.parser_ir.productions:
-            for alternative in production.alternatives:
-                self._operations(alternative.operations, None)
-        return tuple(
-            AstNodeSchema(name, tuple(self.fields[name])) for name in self.order
-        )
+                site = IrSite(production.name, alternative.index, ())
+                self._sequence(site, alternative.operations, None)
 
-    def _operations(
-        self,
-        operations: tuple[Operation, ...],
-        active: str | None,
-    ) -> str | None:
-        current = active
-        for operation in operations:
-            if isinstance(operation, ConstructNode):
-                self._constructor(operation.constructor)
-                current = operation.constructor
-            elif isinstance(operation, (BindScalar, AssignConstant)):
-                self._field(current, operation.property, "scalar")
-            elif isinstance(operation, (AppendCollection, ExtendCollection)):
-                self._field(
-                    current,
-                    "items" if operation.property is None else operation.property,
-                    "collection",
-                    root_collection=operation.property is None,
-                )
-            elif isinstance(operation, ConcatScalar):
-                self._field(current, operation.property, "concat")
-            elif isinstance(operation, IncrementScalar):
-                self._field(current, operation.property, "increment")
-            elif isinstance(operation, ResolvedRegion):
-                current = self._operations(operation.operations, current)
-            elif isinstance(operation, Dispatch):
-                for branch in operation.branches:
-                    self._operations(branch.operations, current)
-            elif isinstance(operation, OptionalBranch):
-                for branch in operation.branches:
-                    self._operations(branch.operations, current)
-                self._operations(operation.exit_operations, current)
-            elif isinstance(operation, RepeatLoop):
-                for branch in operation.branches:
-                    self._operations(branch.operations, current)
-            elif isinstance(operation, WrapOptional):
-                targets: set[str] = set()
-                for branch in operation.branches:
-                    targets.update(self._result_constructors(branch.operations))
-                    self._operations(branch.operations, None)
-                for target in sorted(targets):
-                    self._field(
-                        target,
-                        operation.property,
-                        "collection" if operation.prepend else "scalar",
-                    )
-            elif isinstance(operation, WrapValue):
-                for target in sorted(self._value_constructors(operation.value)):
-                    self._field(
-                        target,
-                        operation.property,
-                        "collection" if operation.prepend else "scalar",
-                    )
-            elif isinstance(operation, LeftFold):
-                for branch in (*operation.base_branches, *operation.recursive_branches):
-                    self._operations(branch.operations, None)
-        return current
+        # A decorator can refer to a class declared later. Preserve declaration
+        # order for classes and encounter order for their fields independently.
+        for owner, name, category in self.bindings:
+            self._field(owner, name, category)
+        return tuple(AstNodeSchema(name, tuple(fields)) for name, fields in self.fields.items())
 
-    def _bound_value_operations(
-        self,
-        value: object,
-        active: str | None,
+    def _sequence(
+        self, site: IrSite, operations: tuple[Operation, ...], active: str | None,
     ) -> None:
-        if isinstance(value, ParseBranchValue):
-            self._operations(value.operations, active)
-        elif isinstance(value, DispatchValue):
-            for branch in value.branches:
-                self._bound_value_operations(branch.value, active)
+        for index, op in enumerate(operations):
+            if isinstance(op, ConstructNode):
+                self._constructor(op.constructor)
+                active = op.constructor
+            else:
+                self._operation(child_site(site, "operation", index), op, active)
 
-    def _discover_constructors(self, operations: tuple[Operation, ...]) -> None:
-        for operation in operations:
-            if isinstance(operation, ConstructNode):
-                self._constructor(operation.constructor)
-            elif isinstance(operation, ResolvedRegion):
-                self._discover_constructors(operation.operations)
-            elif isinstance(operation, (Dispatch, RepeatLoop)):
-                for branch in operation.branches:
-                    self._discover_constructors(branch.operations)
-            elif isinstance(operation, OptionalBranch):
-                for branch in operation.branches:
-                    self._discover_constructors(branch.operations)
-                self._discover_constructors(operation.exit_operations)
-            elif isinstance(operation, WrapOptional):
-                for branch in operation.branches:
-                    self._discover_constructors(branch.operations)
-            elif isinstance(operation, LeftFold):
-                for branch in (*operation.base_branches, *operation.recursive_branches):
-                    self._discover_constructors(branch.operations)
+    def _operation(
+        self, site: IrSite, op: Operation | BoundValue, active: str | None,
+    ) -> None:
+        if isinstance(op, (BindScalar, AssignConstant)):
+            self.bindings.append((active, op.property, "scalar"))
+        elif isinstance(op, (AppendCollection, ExtendCollection)):
+            self.bindings.append((active, op.property, "collection"))
+        elif isinstance(op, ConcatScalar):
+            self.bindings.append((active, op.property, "concat"))
+        elif isinstance(op, IncrementScalar):
+            self.bindings.append((active, op.property, "increment"))
 
-    def _value_constructors(
-        self,
-        value: object,
-        seen: frozenset[str] = frozenset(),
-    ) -> set[str]:
-        if isinstance(value, ParseSymbol):
-            symbol = value.symbol
-            if isinstance(symbol, NonterminalCall):
-                if symbol.name in seen:
-                    return set()
-                try:
-                    production = self.productions_by_name[symbol.name]
-                except KeyError as error:
-                    raise ValueError(
-                        f"unknown production {symbol.name!r}"
-                    ) from error
-                return {
-                    name
-                    for alternative in production.alternatives
-                    for name in self._result_constructors(
-                        alternative.operations,
-                        seen | {symbol.name},
-                    )
-                }
-            return set()
-        if isinstance(value, ParseBranchValue):
-            return self._result_constructors(value.operations, seen)
-        if isinstance(value, DispatchValue):
-            return {
-                name
-                for branch in value.branches
-                for name in self._value_constructors(branch.value, seen)
-            }
-        return set()
+        if isinstance(op, (WrapOptional, WrapValue)):
+            self._operation(child_site(site, "seed", 0), op.seed, active)
+        if isinstance(op, (
+            BindScalar, AppendCollection, ExtendCollection, ConcatScalar, IncrementScalar, WrapValue,
+        )):
+            self._operation(child_site(site, "value", 0), op.value, active)
+        elif isinstance(op, ParseBranchValue):
+            self._sequence(site, op.operations, active)
+        elif isinstance(op, DispatchValue):
+            for index, branch in enumerate(op.branches):
+                self._sequence(child_site(site, "value_branch", index), branch.value.operations, active)
+        elif isinstance(op, ResolvedRegion):
+            self._sequence(child_site(site, "region", 0), op.operations, active)
+        elif isinstance(op, (Dispatch, OptionalBranch, RepeatLoop, WrapOptional)):
+            for index, branch in enumerate(op.branches):
+                self._sequence(child_site(site, "branch", index), branch.operations, active)
+            if isinstance(op, OptionalBranch):
+                self._sequence(child_site(site, "exit", 0), op.exit_operations, active)
+        elif isinstance(op, LeftFold):
+            for index, branch in enumerate(op.base_branches):
+                self._sequence(child_site(site, "base_branch", index), branch.operations, active)
+            for index, branch in enumerate(op.recursive_branches):
+                self._sequence(child_site(site, "recursive_branch", index), branch.operations, active)
 
-    def _result_constructors(
-        self,
-        operations: tuple[Operation, ...],
-        seen: frozenset[str] = frozenset(),
-    ) -> set[str]:
-        result: set[str] = set()
-        for operation in operations:
-            if isinstance(operation, ConstructNode):
-                result.add(operation.constructor)
-            elif isinstance(operation, ParseSymbol) and isinstance(
-                operation.symbol, NonterminalCall
-            ):
-                result.update(self._value_constructors(operation, seen))
-            elif isinstance(operation, ResolvedRegion):
-                result.update(self._result_constructors(operation.operations, seen))
-        return result
+        if isinstance(op, (WrapOptional, WrapValue)):
+            category = "collection" if op.prepend else "scalar"
+            for target in sorted(self.results.wrap_targets[site]):
+                self.bindings.append((target, op.property, category))
 
     def _constructor(self, name: str) -> None:
         _validate_identifier(name, "constructor")
         if name in _RESERVED_CLASSES:
             raise ValueError(f"constructor name is reserved: {name}")
-        if name not in self.fields:
-            self.order.append(name)
-            self.fields[name] = []
+        self.fields.setdefault(name, [])
 
-    def _field(
-        self,
-        constructor: str | None,
-        name: str,
-        category: str,
-        *,
-        root_collection: bool = False,
-    ) -> None:
+    def _field(self, constructor: str | None, name: str | None, category: str) -> None:
         if constructor is None:
             raise ValueError("semantic binding has no active constructor")
+        root_collection = name is None
+        if name is None:
+            name = "items"
         _validate_identifier(name, "field")
         fields = self.fields[constructor]
         existing = next((item for item in fields if item.name == name), None)
@@ -339,9 +253,7 @@ class _SchemaBuilder:
                     f"field {constructor}.{name} has incompatible binding categories"
                 )
             return
-        if name in _RESERVED_FIELDS and not (
-            name == "items" and root_collection
-        ):
+        if name in _RESERVED_FIELDS and not root_collection:
             raise ValueError(f"field name is reserved: {name}")
         fields.append(AstFieldSchema(name, category))
 

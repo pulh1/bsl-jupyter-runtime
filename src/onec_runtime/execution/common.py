@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from onec_runtime.bsl import DiagnosticStage, VisibleSourceContext
-from onec_runtime.bsl.lexer import BslLexError
+from onec_runtime.bsl.language.lexer import BslLexError
 from onec_runtime.bsl.notebook_cells import split_notebook_cell
-from onec_runtime.bsl.parser_target import BslParseError, PythonParserTarget
+from onec_runtime.bsl.language.parser_target import BslParseError, PythonParserTarget
 from onec_runtime.bsl.source_maps import (
     SourceUnitRef,
     mapped_visible_source,

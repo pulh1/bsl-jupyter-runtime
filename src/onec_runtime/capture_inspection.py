@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 from onec_runtime.bsl.full_ast_worker_projection import (
     full_ast_parser_identity, parse_full_ast_module,
 )
-from onec_runtime.bsl.module_syntax import (
+from onec_runtime.bsl.language.module_syntax import (
     MethodSyntaxInfo, ModuleIdentity, ModuleSyntaxIndex, ModuleSyntaxRegistry,
 )
 from onec_runtime.bsl.worker_projection_model import ParsedModuleModel

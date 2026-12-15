@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -11,7 +10,8 @@ root_location = str(ROOT)
 if root_location not in sys.path:
     sys.path.insert(0, root_location)
 
-from tools.grammar_corpus_spike import build_combined_development_target
+from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime_build.parser_target_development import build_combined_development_target
 
 VISIBLE_CELL = (
     "НДФЛ = Расчет.Ндфл.Посчитать(); "
@@ -31,9 +31,9 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
-    from onec_runtime.bsl import LoweringMode, SemanticNotebookLowerer
-
-    target = build_combined_development_target(args.grammar, args.parsergen_src)
+    development = build_combined_development_target(args.grammar, args.parsergen_src)
+    target = development.generated_target()
+    entrypoints = dict(development.manifest.entrypoints)
     samples = {
         "notebook": VISIBLE_CELL,
         "expression": "Расчет.Ндфл.Посчитать()",
@@ -46,31 +46,19 @@ def main() -> None:
         ),
     }
     parsed_samples = {
-        name: _node_count(target.parse(source, target.ENTRYPOINTS[name]))
+        name: _node_count(target.parse_tokens_ast(tokenize(source), entrypoints[name]))
         for name, source in samples.items()
     }
-    lowered = SemanticNotebookLowerer(
-        target,
-        context_names=("Расчет",),
-    ).lower(VISIBLE_CELL, mode=LoweringMode.MAIN).source
-    expected = (
-        'e1cRuntimeКонтекст.Вставить("НДФЛ", e1cRuntimeКонтекст.Расчет.Ндфл.Посчитать()); '
-        "e1cRuntimeКонтекст.Расчет.Ндфл.ИзменитьРезультат(e1cRuntimeКонтекст.НДФЛ);"
-    )
-    if lowered != expected:
-        raise RuntimeError(f"Unexpected lowering: {lowered}")
-
     result = {
         "status": "PASS",
         "grammar": str(args.grammar.resolve()),
-        "grammar_source_sha256": sha256(args.grammar.read_bytes()).hexdigest(),
-        "parser_identity_sha256": target.grammar_sha256,
-        "lookahead": target.lookahead,
-        "entrypoints": target.ENTRYPOINTS,
-        "validation_warnings": target.validation_warnings,
+        "grammar_source_sha256": target.manifest.grammar_source_sha256,
+        "parser_identity_sha256": target.manifest.identity_sha256,
+        "lookahead": development.manifest.lookahead,
+        "entrypoints": entrypoints,
+        "validation_warnings": development.validation_warnings,
         "parsed_samples": parsed_samples,
         "visible": VISIBLE_CELL,
-        "lowered": lowered,
     }
     rendered = json.dumps(result, ensure_ascii=False, indent=2)
     if args.output:

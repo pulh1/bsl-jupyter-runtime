@@ -12,11 +12,8 @@
 //   4. Incomplete editor states such as "Объект." are intentionally invalid.
 //   5. Declarative AST constructors/bindings do not change the accepted token
 //      language and are consumed only by semantic parser targets.
-//   6. One deliberate syntactic superset remains:
-//        <ПростаяИнструкция> accepts a reference chain without assignment.
-//      A semantic check must require either:
-//        - '=' assignment; or
-//        - at least one call in the chain.
+//   6. A simple statement must end in a call or assign to a name, member or index.
+//      Statements and expressions share NameRef and MethodCall nodes.
 //
 // Lexer contract:
 //   - Russian/English keywords normalize to the canonical Russian token types below;
@@ -27,7 +24,8 @@
 //   - comments/whitespace are skipped;
 //   - punctuation token type equals its lexeme.
 //
-// Suggested parsergen lookahead: k = 1.
+// Experimental LL(2) variant with strict statements, shared name and call
+// nodes, and logical NOT between comparisons and AND.
 
 #ID ::= ID
 
@@ -39,10 +37,9 @@
     Elements = <ЭлементыМодуля>
 
 <ЭлементыМодуля> ::=
-    @ModuleElements -= ';'* (
-          Item = <Метод> Rest = <ЭлементыМодуля>
-        | Item = <Инструкция> (-= ';' Rest = <ЭлементыМодуля>)?
-    )?
+    @ModuleElements
+    Items += <Метод>* Items += <Инструкция>?
+    (-= ';' Items += <Метод>* Items += <Инструкция>?)*
 
 <БлокНоутбука> ::= <БлокКода>
 // A notebook cell may declare worker methods alongside executable top-level code.
@@ -134,8 +131,7 @@
 // is two statements.
 
 <БлокКода> ::=
-    @CodeBlock -= ';'*
-    (First = <Инструкция> (-= ';' Rest = <БлокКода>)?)?
+    @CodeBlock Items += <Инструкция>? (-= ';' Items += <Инструкция>?)*
 
 <Инструкция> ::=
       @LabeledStatement Label = <Метка> Statement = <ЯдроИнструкции>?
@@ -180,15 +176,13 @@
         Body = <БлокКода>
     -= КОНЕЦЦИКЛА
 
-<Для> ::= -= ДЛЯ <ХвостДля>
+<Для> ::=
+    @ForStatement -= ДЛЯ Header = <ЗаголовокДля>
+    -= ЦИКЛ Body = <БлокКода> -= КОНЕЦЦИКЛА
 
-<ХвостДля> ::=
-      @ForEachStatement -= КАЖДОГО Variable = #ID -= ИЗ
-        Iterable = <Выражение> -= ЦИКЛ Body = <БлокКода>
-      -= КОНЕЦЦИКЛА
-    | @ForRangeStatement Variable = #ID -= '=' Start = <Выражение>
-        -= ПО End = <Выражение> -= ЦИКЛ Body = <БлокКода>
-      -= КОНЕЦЦИКЛА
+<ЗаголовокДля> ::=
+      @ForEachHeader -= КАЖДОГО Variable = #ID -= ИЗ Iterable = <Выражение>
+    | @ForRangeHeader Variable = #ID -= '=' Start = <Выражение> -= ПО End = <Выражение>
 
 <Попытка> ::=
     @TryStatement -= ПОПЫТКА TryBody = <БлокКода>
@@ -218,13 +212,17 @@
 // also preserves legacy expressions such as `(X) + Y`; semantic validation
 // must reject that continuation when the parentheses contain multiple args.
 
+// First occurrences of bindings determine the generated AST field order.
+// Keep PrefixOperators first and declare the full ExpressionTail first so
+// traversal visits arithmetic and comparison operands before AND and OR.
 <ВыражениеБезНачальнойСкобки> ::=
-      @ContinuedExpression PrefixOperators += (НЕ | '+' | '-' | ЖДАТЬ)+
+      @ContinuedExpression PrefixOperators += ('+' | '-' | ЖДАТЬ)+
         Primary = <ПервичноеВыражение>
         Tail = <ХвостВыраженияПослеПервичного>
     | @ContinuedExpression
         Primary = <ПервичноеВыражениеБезНачальнойСкобки>
         Tail = <ХвостВыраженияПослеПервичного>
+    | @ContinuedExpression Primary = <Отрицание> Tail = <ЛогическийХвост>
 
 <ПервичноеВыражениеБезНачальнойСкобки> ::=
       <Константа>
@@ -239,9 +237,15 @@
         MultiplicativeOperands += <УнарноеВыражение>)*
     (AdditiveOperators += ('+' | '-')
         AdditiveOperands += <МультипликативноеВыражение>)*
-    (ComparisonOperators += <ОператорСравнения>
+    (ComparisonOperators += ('=' | '<>' | '<' | '<=' | '>' | '>=')
         ComparisonOperands += <АддитивноеВыражение>)*
-    (-= И AndOperands += <Сравнение>)*
+    (-= И AndOperands += <ЛогическоеНе>)*
+    (-= ИЛИ OrOperands += <ЛогическоеИ>)*
+
+// A leading NOT already consumed the comparison, including its arithmetic.
+<ЛогическийХвост> ::=
+    @ExpressionTail
+    (-= И AndOperands += <ЛогическоеНе>)*
     (-= ИЛИ OrOperands += <ЛогическоеИ>)*
 
 <Выполнить> ::= @ExecuteStatement -= ВЫПОЛНИТЬ Value = <Выражение>
@@ -257,49 +261,60 @@
 <ЖдатьИнструкция> ::= @AwaitStatement -= ЖДАТЬ Value = <Выражение>
 
 // Assignment and procedure-call statements share an arbitrarily long access prefix.
-// Semantic validation must reject a bare chain that is neither assignment nor call.
 
 <ПростаяИнструкция> ::=
-    @SimpleStatement Target = <ЦепочкаДоступа>
-    (-= '=' Value = <Выражение>)?
+    @SimpleStatement Head = <Шаг>
+
+<Шаг> ::=
+      @AccessStep Head = <Вызов>
+        ( Indexes += <Индекс>+ (-= '=' Value = <Выражение> | -= '.' Next = <Шаг>)
+        | -= '.' Next = <Шаг>
+        )?
+    | @AccessStep Head = <Имя> Indexes += <Индекс>*
+        ( -= '=' Value = <Выражение> | -= '.' Next = <Шаг> )
+
+<Индекс> ::= @IndexAccess -= '[' Index = <Выражение> -= ']'
 
 // Expressions
 //
 // Precedence high -> low:
-// unary; * / %; + -; comparisons; AND; OR.
+// unary + - and AWAIT; * / %; + -; comparisons; NOT; AND; OR.
+// Left folds create a node only when an operator is present. Bind comparison
+// tokens directly here and in ExpressionTail so the AST retains the operator.
 
 <Выражение> ::=
-    @OrExpression First = <ЛогическоеИ>
-    (-= ИЛИ Operands += <ЛогическоеИ>)*
+      <ЛогическоеИ>
+    | @BinaryExpression Left = <Выражение> Operator = ИЛИ Right = <ЛогическоеИ>
 
 <ЛогическоеИ> ::=
-    @AndExpression First = <Сравнение>
-    (-= И Operands += <Сравнение>)*
+      <ЛогическоеНе>
+    | @BinaryExpression Left = <ЛогическоеИ> Operator = И Right = <ЛогическоеНе>
+
+<ЛогическоеНе> ::=
+      <Сравнение>
+    | <Отрицание>
+
+<Отрицание> ::=
+    @UnaryExpression Operators += НЕ+ Value = <Сравнение>
 
 <Сравнение> ::=
-    @ComparisonExpression First = <АддитивноеВыражение>
-    (Operators += <ОператорСравнения>
-        Operands += <АддитивноеВыражение>)*
-
-<ОператорСравнения> ::=
-      '='
-    | '<>'
-    | '<'
-    | '<='
-    | '>'
-    | '>='
+      <АддитивноеВыражение>
+    | @BinaryExpression Left = <Сравнение>
+        Operator = ('=' | '<>' | '<' | '<=' | '>' | '>=') Right = <АддитивноеВыражение>
 
 <АддитивноеВыражение> ::=
-    @AdditiveExpression First = <МультипликативноеВыражение>
-    (Operators += ('+' | '-') Operands += <МультипликативноеВыражение>)*
+      <МультипликативноеВыражение>
+    | @BinaryExpression Left = <АддитивноеВыражение>
+        Operator = ('+' | '-') Right = <МультипликативноеВыражение>
 
 <МультипликативноеВыражение> ::=
-    @MultiplicativeExpression First = <УнарноеВыражение>
-    (Operators += ('*' | '/' | '%') Operands += <УнарноеВыражение>)*
+      <УнарноеВыражение>
+    | @BinaryExpression Left = <МультипликативноеВыражение>
+        Operator = ('*' | '/' | '%') Right = <УнарноеВыражение>
 
 <УнарноеВыражение> ::=
-    @UnaryExpression Operators += (НЕ | '+' | '-' | ЖДАТЬ)*
-    Value = <ПервичноеВыражение>
+      @UnaryExpression Operators += ('+' | '-' | ЖДАТЬ)+ Value = <ПервичноеВыражение>
+    | <ПервичноеВыражение>
 
 <ПервичноеВыражение> ::=
       <Константа>
@@ -313,25 +328,27 @@
 // Reference / member / call chains
 
 <ЦепочкаДоступа> ::=
-    @AccessChain Root = #ID Arguments = <АргументыВызова>?
+    @AccessChain Root = <ИмяИлиВызов>
     Postfix += <ПостфиксДоступа>*
 
 <ПостфиксДоступа> ::=
-      @MemberAccess -= '.' Name = #ID Arguments = <АргументыВызова>?
+      @MemberAccess -= '.' Member = <ИмяИлиВызов>
     | @IndexAccess -= '[' Index = <Выражение> -= ']'
 
+<ИмяИлиВызов> ::= <Имя> | <Вызов>
+<Имя> ::= @NameRef Name = #ID
+<Вызов> ::= @MethodCall Callee = <Имя> Arguments = <АргументыВызова>
+
+// F() has no slots. A leading comma in F(,) introduces two omitted slots.
 <АргументыВызова> ::=
-    @CallArguments -= '(' Items = <СписокАргументов>? -= ')'
-
-// Empty actual parameters:
-//   F(, X)
-//   F(X, )
-//   F(,)
-
-<СписокАргументов> ::=
-      @ArgumentList Items += <Выражение> (-= ',' Items += <Аргумент>)*
-    | @ArgumentList -= ',' Items += <Аргумент>
+    @CallArguments -= '(' (
+        ( Items += <Выражение>
+        | Items += <ПропущенныйАргумент> -= ',' Items += <Аргумент>
+        )
         (-= ',' Items += <Аргумент>)*
+    )? -= ')'
+
+<ПропущенныйАргумент> ::= @OmittedArgument
 
 <Аргумент> ::=
       <Выражение>

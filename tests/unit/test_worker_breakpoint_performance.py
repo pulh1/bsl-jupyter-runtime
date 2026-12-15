@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.worker_reload_source_map import CompactReloadSourceMap
 from onec_runtime.worker_breakpoints import map_generated_line, resolve_source_line
 from worker_debug_fixtures import worker_debug_view

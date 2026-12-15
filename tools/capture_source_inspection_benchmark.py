@@ -16,7 +16,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
-from onec_runtime.bsl.module_syntax import ModuleSyntaxRegistry
+from onec_runtime.bsl.language.module_syntax import ModuleSyntaxRegistry
 from onec_runtime.capture_inspection import (
     ConfigurationFrameResolver,
     DebugFrame,

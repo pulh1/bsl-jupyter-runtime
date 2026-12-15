@@ -17,7 +17,7 @@ from onec_runtime.errors import BslExecutionError, ProtocolError
 from onec_runtime.rdbg.models import ModuleLocation
 from onec_runtime.worker_breakpoints import WorkerBreakpointCoordinator, WorkerBreakpointResolution
 from onec_runtime.worker_universe import WorkerUniverseRegistry, WorkerUniverseState
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 
 from test_worker_universe import _UniverseTargetExecutor, _notebook_builder
 

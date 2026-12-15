@@ -8,7 +8,8 @@ import pytest
 
 from onec_runtime.capture_values import ValueShape
 from onec_runtime.bsl import LoweringMode, SemanticNotebookLowerer
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 
 
 _LIVE_TEST = Path(__file__).parents[1] / "integration" / "test_capture_inspection_1c.py"
@@ -98,7 +99,7 @@ def test_live_shape_setup_is_valid_capture_code_for_every_named_root() -> None:
         mode=LoweringMode.CAPTURE,
     )
 
-    parser.parse(lowered.source, "БлокНоутбука")
+    parser.parse_tokens_ast(tokenize(lowered.source), "БлокНоутбука")
     assert {item.name for item in live.ADVERTISED_SHAPES} <= set(
         lowered.dirty_roots
     )

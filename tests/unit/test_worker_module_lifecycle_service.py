@@ -48,7 +48,7 @@ from test_worker_universe import (
 
 
 def test_pure_module_preparer_builds_validated_artifacts_without_rdbg(tmp_path) -> None:
-    from onec_runtime.bsl.parser_target import PythonParserTarget
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import (
         WorkerModuleArtifactPreparer,
     )
@@ -197,7 +197,7 @@ def test_lazy_catalog_resolves_parsed_bare_names_and_required_module(tmp_path) -
 
 
 def test_lazy_catalog_passes_one_parsed_model_into_artifact_preparation(tmp_path) -> None:
-    from onec_runtime.bsl.parser_target import PythonParserTarget
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import WorkerModuleArtifactPreparer
 
     _add_common_module(tmp_path, "МодульА")
@@ -252,7 +252,7 @@ def test_lazy_catalog_uses_retained_units_before_next_publication(tmp_path) -> N
 def test_catalog_growth_preserves_retained_local_binding_and_reuses_its_artifact(
     tmp_path,
 ) -> None:
-    from onec_runtime.bsl.parser_target import PythonParserTarget
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import WorkerModuleArtifactPreparer
 
     first = _source_unit(
@@ -309,7 +309,7 @@ def test_catalog_growth_preserves_retained_local_binding_and_reuses_its_artifact
 def test_nonmonotonic_catalog_is_rejected_before_candidate_dependency_analysis(
     tmp_path,
 ) -> None:
-    from onec_runtime.bsl.parser_target import PythonParserTarget
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import WorkerModuleArtifactPreparer
 
     unit = _source_unit(
@@ -355,7 +355,7 @@ def test_nonmonotonic_catalog_is_rejected_before_candidate_dependency_analysis(
 def test_failed_publication_keeps_only_confirmed_preparation_for_retry(
     tmp_path,
 ) -> None:
-    from onec_runtime.bsl.parser_target import PythonParserTarget
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import WorkerModuleArtifactPreparer
 
     original = _source_unit(
@@ -758,7 +758,7 @@ def test_module_publication_maps_confirmed_create_failure_to_candidate_source(
 
 
 def test_module_publication_retains_notebook_method_route_names(tmp_path) -> None:
-    from onec_runtime.bsl.parser_target import PythonParserTarget
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.common import NotebookCommonParser
     from onec_runtime.execution.snapshot_binding import (
         RoutePreparationSnapshot, SnapshotRouteBinding,

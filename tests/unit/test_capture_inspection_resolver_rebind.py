@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from onec_runtime.bsl.module_syntax import ModuleIdentity
+from onec_runtime.bsl.language.module_syntax import ModuleIdentity
 from onec_runtime.bsl.source_maps import SourceUnitKind, SourceUnitRef, source_sha256
 from onec_runtime.capture_inspection import ResolvedFrameSource
 from onec_runtime.capture_source import SourceVersionRef

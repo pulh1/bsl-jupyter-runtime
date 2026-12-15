@@ -40,7 +40,7 @@ from onec_runtime.bsl.module_catalog import (
 )
 from onec_runtime.bsl.module_universe import WorkerModuleUnit
 from onec_runtime.bsl.notebook_cells import split_notebook_cell
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.semantic_lowering import (
     LoweringMode,
     SemanticNotebookLowerer,

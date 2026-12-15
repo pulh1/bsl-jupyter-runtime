@@ -36,7 +36,8 @@ from onec_runtime.bsl.module_universe import (
     analyze_worker_module,
     lower_worker_module,
 )
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.source_maps import SourceUnitKind, SourceUnitRef
 from onec_runtime.config import RuntimeConfig
 from onec_runtime.errors import ProtocolError
@@ -2226,7 +2227,7 @@ def test_batch_staging_transports_two_large_sealed_payloads_exactly() -> None:
         for source in target.calls
         if '"onec-worker-stage-batch-receipt"' in source
     )
-    PythonParserTarget.from_generated().parse(stage_source, "Модуль")
+    PythonParserTarget.from_generated().parse_tokens_ast(tokenize(stage_source), "Модуль")
     for module in candidate.manifest.modules:
         encoded = base64.b64encode(payloads[module.logical_name]).decode("ascii")
         if encoded not in stage_source:
@@ -3569,7 +3570,7 @@ def test_promotion_instruction_wires_original_and_overloaded_targets_and_probes_
     ) < source.index(
         'Результат = "onec-worker-prepared-root-receipt-v1|'
     )
-    PythonParserTarget.from_generated().parse(source, "Модуль")
+    PythonParserTarget.from_generated().parse_tokens_ast(tokenize(source), "Модуль")
 
 
 def test_promotion_root_keeps_reserved_module_names_only_in_nested_module_map(
@@ -3606,7 +3607,7 @@ def test_promotion_root_keeps_reserved_module_names_only_in_nested_module_map(
     assert "Новый ФиксированноеСоответствие(ОбъектыКандидатаWorker)" in source
     assert candidate.manifest.sha256 in source
     assert all(export.public_path in source for export in candidate.manifest.exports)
-    PythonParserTarget.from_generated().parse(source, "Модуль")
+    PythonParserTarget.from_generated().parse_tokens_ast(tokenize(source), "Модуль")
 
 
 def test_promotion_wraps_exports_in_distinct_marked_immutable_container(
@@ -3645,7 +3646,7 @@ def test_promotion_wraps_exports_in_distinct_marked_immutable_container(
         "ДанныеЭкспортовКандидатаWorker);"
     ) in source
     assert candidate.manifest.exports[0].public_path in source
-    PythonParserTarget.from_generated().parse(source, "Модуль")
+    PythonParserTarget.from_generated().parse_tokens_ast(tokenize(source), "Модуль")
 
 
 def test_promotion_local_does_not_shadow_original_module_named_like_first_target_temp(
@@ -3676,7 +3677,7 @@ def test_promotion_local_does_not_shadow_original_module_named_like_first_target
 
     assert re.search(rf"^\s*{target_name}\s*=", source, re.MULTILINE) is None
     assert f"= {target_name};" in source
-    PythonParserTarget.from_generated().parse(source, "Модуль")
+    PythonParserTarget.from_generated().parse_tokens_ast(tokenize(source), "Модуль")
 
 
 def test_promotion_local_allocation_reserves_all_original_targets_deterministically(
@@ -3719,7 +3720,7 @@ def test_promotion_local_allocation_reserves_all_original_targets_deterministica
     for target_name in target_names:
         assert re.search(rf"^\s*{target_name}\s*=", first, re.MULTILINE) is None
         assert f"= {target_name};" in first
-    PythonParserTarget.from_generated().parse(first, "Модуль")
+    PythonParserTarget.from_generated().parse_tokens_ast(tokenize(first), "Модуль")
 
 
 def test_fixed_result_dependency_is_rejected_before_candidate_or_source_generation(

@@ -1,157 +1,38 @@
-"""Minimal Python lexer/parser target used by the BSL grammar spike."""
+"""BSL compiler, parser, and execution-support exports."""
 
-from onec_runtime.bsl.diagnostics import (
-    DiagnosticCoordinateSpace,
-    DiagnosticStage,
-    LoweredSourceLocation,
-    MappingConfidence,
-    NormalizedDiagnostic,
-    ParsedPlatformDiagnostic,
-    PlatformCoordinateCodec,
-    VisibleSourceContext,
-    VisibleSourceLocation,
-    normalize_source_error,
-    parse_platform_diagnostic,
-    remap_platform_diagnostic,
-)
-from onec_runtime.bsl.preprocessor import preprocess_server_source
-from onec_runtime.bsl.module_syntax import (
-    MethodSyntaxInfo,
-    ModuleIdentity,
-    ModuleSyntaxIndex,
-    ModuleSyntaxRegistry,
-)
-from onec_runtime.bsl.semantic_lowering import (
-    CAPTURE_LOWERING_PROFILE,
-    MAIN_LOWERING_PROFILE,
-    CaptureNamespaceRule,
-    LoweringMode,
-    LoweringProfile,
-    MethodScope,
-    ModuleBinding,
-    NameBinding,
-    SemanticLoweringError,
-    SemanticLoweringResult,
-    SemanticNotebookLowerer,
-    SourceEdit,
-    WorkerExport,
-)
-from onec_runtime.bsl.source_maps import (
-    LineIndex,
-    MappedSource,
-    MappingRelation,
-    SourceArtifactKind,
-    SourceArtifactRef,
-    SourceMap,
-    SourceSpan,
-    SourceTransformBuilder,
-    SourceUnitKind,
-    SourceUnitRef,
-    mapped_visible_source,
-    source_sha256,
-)
-from onec_runtime.bsl.worker_projection_model import (
-    BareName,
-    BareNameKind,
-    ParsedMethodModel,
-    ParsedModuleModel,
-)
+from importlib import import_module
 
-__all__ = [
-    "MethodSyntaxInfo",
-    "ModuleIdentity",
-    "ModuleSyntaxIndex",
-    "ModuleSyntaxRegistry",
-    "DiagnosticCoordinateSpace",
-    "DiagnosticStage",
-    "LoweredSourceLocation",
-    "LoweringMode",
-    "LoweringProfile",
-    "CaptureNamespaceRule",
-    "MAIN_LOWERING_PROFILE",
-    "CAPTURE_LOWERING_PROFILE",
-    "MappingConfidence",
-    "MethodScope",
-    "ModuleUniverseAdmissionError",
-    "ModuleBinding",
-    "NameBinding",
-    "NormalizedDiagnostic",
-    "ParsedPlatformDiagnostic",
-    "PlatformCoordinateCodec",
-    "BareName",
-    "BareNameKind",
-    "ParsedMethodModel",
-    "ParsedModuleModel",
-    "SemanticLoweringError",
-    "SemanticLoweringResult",
-    "SemanticNotebookLowerer",
-    "SourceEdit",
-    "WorkerExport",
-    "WorkerModuleUnit",
-    "VisibleSourceContext",
-    "VisibleSourceLocation",
-    "normalize_source_error",
-    "parse_platform_diagnostic",
-    "remap_platform_diagnostic",
-    "preprocess_server_source",
-    "CommonModuleCatalogSnapshot",
-    "CommonModuleDescriptor",
-    "CommonModuleScope",
-    "SessionCommonModuleCatalog",
-    "LineIndex",
-    "MappedSource",
-    "MappingRelation",
-    "SourceArtifactKind",
-    "SourceArtifactRef",
-    "SourceMap",
-    "SourceSpan",
-    "SourceTransformBuilder",
-    "SourceUnitKind",
-    "SourceUnitRef",
-    "mapped_visible_source",
-    "source_sha256",
-    "MODULE_SCOPE_DEPENDENCY",
-    "ResolvedMethodPlan",
-    "ResolvedModulePlan",
-    "resolve_worker_dependencies",
-    "worker_model_candidate_names",
-]
+_EXPORTS = {
+    'MethodSyntaxInfo': 'onec_runtime.bsl.language.module_syntax',
+    'ModuleIdentity': 'onec_runtime.bsl.language.module_syntax',
+    'ModuleSyntaxIndex': 'onec_runtime.bsl.language.module_syntax',
+    'ModuleSyntaxRegistry': 'onec_runtime.bsl.language.module_syntax',
+    'BareName': 'onec_runtime.bsl.worker_projection_model',
+    'BareNameKind': 'onec_runtime.bsl.worker_projection_model',
+    'ParsedMethodModel': 'onec_runtime.bsl.worker_projection_model',
+    'ParsedModuleModel': 'onec_runtime.bsl.worker_projection_model',
+    'CommonModuleCatalogSnapshot': 'onec_runtime.bsl.module_catalog',
+    'CommonModuleDescriptor': 'onec_runtime.bsl.module_catalog',
+    'CommonModuleScope': 'onec_runtime.bsl.module_catalog',
+    'SessionCommonModuleCatalog': 'onec_runtime.bsl.module_catalog',
+    'LineIndex': 'onec_runtime.bsl.source.coordinates',
+    'SourceSpan': 'onec_runtime.bsl.source.coordinates',
+    'SourceUnitKind': 'onec_runtime.bsl.source.artifacts',
+    'source_sha256': 'onec_runtime.bsl.source.artifacts',
+    'MODULE_SCOPE_DEPENDENCY': 'onec_runtime.bsl.worker_dependency_resolver',
+    'ResolvedMethodPlan': 'onec_runtime.bsl.worker_dependency_resolver',
+    'ResolvedModulePlan': 'onec_runtime.bsl.worker_dependency_resolver',
+    'resolve_worker_dependencies': 'onec_runtime.bsl.worker_dependency_resolver',
+    'worker_model_candidate_names': 'onec_runtime.bsl.worker_dependency_resolver',
+}
+
+__all__ = list(_EXPORTS)
 
 
 def __getattr__(name: str) -> object:
-    if name not in {
-        "CommonModuleCatalogSnapshot",
-        "CommonModuleDescriptor",
-        "CommonModuleScope",
-        "ModuleUniverseAdmissionError",
-        "SessionCommonModuleCatalog",
-        "WorkerModuleUnit",
-        "MODULE_SCOPE_DEPENDENCY",
-        "ResolvedMethodPlan",
-        "ResolvedModulePlan",
-        "resolve_worker_dependencies",
-        "worker_model_candidate_names",
-    }:
+    module = _EXPORTS.get(name)
+    if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    if name in {
-        "CommonModuleCatalogSnapshot",
-        "CommonModuleDescriptor",
-        "CommonModuleScope",
-        "SessionCommonModuleCatalog",
-    }:
-        from onec_runtime.bsl import module_catalog
-
-        return getattr(module_catalog, name)
-    if name in {
-        "MODULE_SCOPE_DEPENDENCY",
-        "ResolvedMethodPlan",
-        "ResolvedModulePlan",
-        "resolve_worker_dependencies",
-        "worker_model_candidate_names",
-    }:
-        from onec_runtime.bsl import worker_dependency_resolver
-
-        return getattr(worker_dependency_resolver, name)
-    from onec_runtime.bsl import module_universe
-
-    return getattr(module_universe, name)
+    value = getattr(import_module(module), name)
+    globals()[name] = value
+    return value

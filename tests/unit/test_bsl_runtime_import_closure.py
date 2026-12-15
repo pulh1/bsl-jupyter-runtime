@@ -2,20 +2,14 @@ from __future__ import annotations
 
 import ast
 import json
-import os
-from pathlib import Path
-import shutil
 import subprocess
 import sys
+from pathlib import Path
 
-import pytest
+from bsl_imports import imported_modules
 
 WORKSPACE = Path(__file__).parents[2]
 sys.path.insert(0, str(WORKSPACE / "src"))
-
-from onec_runtime.bsl.parser_target import PythonParserTarget
-from onec_runtime_build import parser_target_development
-
 
 PRODUCT_ROOTS = (
     WORKSPACE / "src" / "onec_runtime",
@@ -23,7 +17,7 @@ PRODUCT_ROOTS = (
     WORKSPACE / "packages" / "jupyter" / "src" / "onec_runtime_jupyter",
 )
 FORBIDDEN_RUNTIME_IMPORTS = frozenset(
-    {"parsergen", "win32com", "pythoncom", "comtypes"}
+    {"parsergen", "onec_runtime_build", "win32com", "pythoncom", "comtypes"}
 )
 
 
@@ -38,81 +32,52 @@ def test_runtime_has_no_separate_worker_parser_artifacts() -> None:
     assert all(not path.exists() for path in removed)
 
 
-def test_product_runtime_sources_have_no_parsergen_or_com_imports() -> None:
-    """Build-time parsergen and COM adapters must stay outside product imports."""
+def test_product_runtime_sources_have_no_build_or_com_imports() -> None:
+    """The parser build adapter, parsergen, and COM stay outside product imports."""
     violations: list[tuple[str, str]] = []
     for root in PRODUCT_ROOTS:
         for path in root.rglob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                for imported in _imported_modules(node):
-                    if (
-                        imported.split(".", 1)[0].casefold()
-                        in FORBIDDEN_RUNTIME_IMPORTS
-                    ):
-                        violations.append(
-                            (path.relative_to(WORKSPACE).as_posix(), imported)
-                        )
+            for _, imported in imported_modules(tree):
+                if imported.split(".", 1)[0].casefold() in FORBIDDEN_RUNTIME_IMPORTS:
+                    violations.append((path.relative_to(WORKSPACE).as_posix(), imported))
 
     assert violations == []
 
 
-def test_clean_worker_projection_runtime_does_not_load_parsergen_or_com() -> None:
-    """A clean production Worker parse/resolve/lower path loads no forbidden SDK."""
+def test_clean_compiler_and_worker_projection_do_not_load_parsergen_or_com() -> None:
+    """The static compiler and shared Worker parser require no runtime session."""
     script = r'''
 import json
 from pathlib import Path
 import sys
 
 workspace = Path.cwd()
-sys.path[:0] = [
-    str(workspace / "src"),
-    str(workspace / "packages" / "mcp" / "src"),
-    str(workspace / "packages" / "jupyter" / "src"),
-]
+sys.path.insert(0, str(workspace / "src"))
 
-import onec_runtime.execution.public_facade
-import onec_runtime.session
-from onec_runtime.bsl.module_catalog import (
-    CommonModuleCatalogSnapshot,
-    CommonModuleDescriptor,
-    CommonModuleScope,
-)
-from onec_runtime.bsl.module_universe import WorkerModuleUnit, lower_resolved_worker_module
-from onec_runtime.bsl.source_maps import (
-    SourceUnitKind,
-    SourceUnitRef,
-    mapped_visible_source,
-    source_sha256,
-)
-from onec_runtime.execution.worker_catalog_resolver import resolve_worker_module_catalog
+from onec_runtime import bsl
+from onec_runtime.bsl.compilation.cell.compiler import BslCompiler
+from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
+from onec_runtime.bsl.source.artifacts import SourceRef, SourceUnitKind, source_sha256
+from onec_runtime.bsl.source.coordinates import SourceSpan
+from onec_runtime.bsl.source.mapping import CopyHit
 
-source = "Процедура P()\n    Локальная = 1;\nКонецПроцедуры"
-catalog = CommonModuleCatalogSnapshot.create(
-    profile="runtime-import-fence",
-    preprocessor_profile="server",
-    revision=0,
-    modules=(
-        CommonModuleDescriptor("ImportFence", CommonModuleScope.SERVER),
-    ),
-)
-unit_ref = SourceUnitRef(
-    SourceUnitKind.TEST_MODULE,
-    "ImportFence",
-    1,
-    source_sha256(source),
-)
-unit = WorkerModuleUnit(
-    "ImportFence",
-    "test-module",
-    1,
-    mapped_visible_source(source, unit_ref),
-)
-
-resolution = resolve_worker_module_catalog(catalog, (unit,))
-lowered = lower_resolved_worker_module(unit, resolution.plans[0])
-assert lowered.analysis.unit is unit
-
+assert bsl.SourceSpan is SourceSpan
+assert "MappingRelation" not in bsl.__all__
+assert not hasattr(bsl, "MappingRelation")
+source = "X=1; Функция F() Возврат X; КонецФункции"
+ref = SourceRef(SourceUnitKind.NOTEBOOK_CELL, "import-fence", 1, source_sha256(source))
+compiled = BslCompiler().compile(source, ref)
+assert compiled.body is not None and compiled.declarations[0].source is compiled.visible
+template = compiled.body.template
+start = template.text.index("X")
+name = SourceSpan(start, start + 1)
+assert template.source_map.project(name).hits == (CopyHit(name, SourceSpan(0, 1)),)
+model = parse_full_ast_module("Процедура P() X=1; КонецПроцедуры")
+assert model.methods[0].name == "P"
+assert "onec_runtime.bsl.source_maps" not in sys.modules
+assert "onec_runtime.bsl.semantic_lowering" not in sys.modules
+assert "onec_runtime.execution" not in sys.modules
 forbidden = {"parsergen", "win32com", "pythoncom", "comtypes"}
 loaded = sorted(
     name
@@ -147,130 +112,6 @@ print(json.dumps({
     }
 
 
-def test_combined_from_files_routes_through_development_adapter(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    expected = object()
-    grammar_path = tmp_path / "legacy.grammar"
-    parser_source = tmp_path / "parser-source"
-    calls: list[tuple[object, Path, Path, int]] = []
-
-    def build(target_type, grammar, source, *, lookahead):
-        calls.append((target_type, grammar, source, lookahead))
-        return expected
-
-    monkeypatch.setattr(
-        parser_target_development,
-        "build_combined_python_parser_target",
-        build,
-    )
-
-    actual = PythonParserTarget.from_files(
-        grammar_path,
-        parser_source,
-        lookahead=3,
-    )
-
-    assert actual is expected
-    assert calls == [(PythonParserTarget, grammar_path, parser_source, 3)]
-
-
-@pytest.mark.packaging
-@pytest.mark.skipif(
-    shutil.which("uv") is None,
-    reason="uv is required to build the isolated wheel smoke test",
-)
-def test_wheel_keeps_combined_from_files_adapter(tmp_path: Path) -> None:
-    dist = tmp_path / "dist"
-    subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(dist)],
-        cwd=WORKSPACE,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    wheel = next(dist.glob("*.whl"))
-    script = r'''
-from pathlib import Path
-import sys
-
-sys.path.insert(0, sys.argv[1])
-
-from onec_runtime.bsl.parser_target import PythonParserTarget
-from onec_runtime_build import parser_target_development
-
-expected = object()
-calls = []
-
-def build(target_type, grammar, source, *, lookahead):
-    calls.append((target_type, grammar, source, lookahead))
-    return expected
-
-parser_target_development.build_combined_python_parser_target = build
-actual = PythonParserTarget.from_files(
-    Path("legacy.grammar"),
-    Path("parser-source"),
-    lookahead=5,
-)
-assert actual is expected
-assert calls == [(
-    PythonParserTarget,
-    Path("legacy.grammar"),
-    Path("parser-source"),
-    5,
-)]
-assert ".whl" in parser_target_development.__file__
-'''
-    environment = os.environ.copy()
-    environment.pop("PYTHONPATH", None)
-    completed = subprocess.run(
-        [sys.executable, "-c", script, str(wheel)],
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-        check=False,
-        env=environment,
-    )
-
-    assert completed.returncode == 0, completed.stderr
-
-
-def _imported_modules(node: ast.AST) -> tuple[str, ...]:
-    if isinstance(node, ast.Import):
-        return tuple(alias.name for alias in node.names)
-    if isinstance(node, ast.ImportFrom) and node.level == 0:
-        return () if node.module is None else (node.module,)
-    if isinstance(node, ast.Call):
-        target = node.func
-        is_dynamic_import = (
-            isinstance(target, ast.Name)
-            and target.id in {"__import__", "import_module"}
-        ) or (
-            isinstance(target, ast.Attribute)
-            and target.attr == "import_module"
-        )
-        module = (
-            node.args[0]
-            if node.args
-            else next(
-                (
-                    keyword.value
-                    for keyword in node.keywords
-                    if keyword.arg == "name"
-                ),
-                None,
-            )
-        )
-        if (
-            is_dynamic_import
-            and isinstance(module, ast.Constant)
-            and isinstance(module.value, str)
-        ):
-            return (module.value,)
-    return ()
-
-
 def test_import_scan_catches_constant_dynamic_imports() -> None:
     tree = ast.parse(
         """
@@ -281,11 +122,7 @@ __import__(name="pythoncom")
 """
     )
 
-    imported = {
-        module
-        for node in ast.walk(tree)
-        for module in _imported_modules(node)
-    }
+    imported = {module for _, module in imported_modules(tree)}
 
     assert imported == {
         "parsergen.analysis",

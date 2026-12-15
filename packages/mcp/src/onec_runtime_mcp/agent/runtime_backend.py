@@ -40,8 +40,8 @@ from onec_runtime_mcp.agent.runtime_session import AgentRuntimeSession
 from onec_runtime.capture_source import CaptureSourceConfig
 from onec_runtime.bsl import NormalizedDiagnostic, SemanticLoweringError, SourceUnitRef
 from onec_runtime.config import RuntimeConfig
-from onec_runtime.bsl.lexer import BslLexError
-from onec_runtime.bsl.parser_target import BslParseError
+from onec_runtime.bsl.language.lexer import BslLexError
+from onec_runtime.bsl.language.parser_target import BslParseError
 from onec_runtime.errors import BslExecutionError, ProtocolError
 from onec_runtime.execution.public_facade import PreparedMainExecutionAttempt
 from onec_runtime.runtime_models import (

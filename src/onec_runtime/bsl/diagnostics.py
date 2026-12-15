@@ -1582,11 +1582,10 @@ def _line_only_mapped_position(
         return None
     index = LineIndex(source.text)
     try:
-        line_start = index.line_column_to_offset(line, 1)
+        line_span = index.line_range(line)
     except ValueError:
         return None
-    newline = source.text.find("\n", line_start)
-    line_end = len(source.text) if newline < 0 else newline
+    line_start, line_end = line_span.start, line_span.end
     code_offsets = tuple(
         offset
         for offset in range(line_start, line_end)

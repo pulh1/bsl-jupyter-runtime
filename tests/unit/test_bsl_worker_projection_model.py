@@ -14,14 +14,14 @@ from onec_runtime.bsl import (
     ParsedModuleModel,
     SourceSpan,
 )
-from onec_runtime.bsl import generated_semantic_parser as generated
+from onec_runtime.bsl.language import generated_semantic_parser as generated
 from onec_runtime.bsl.full_ast_worker_projection import (
     full_ast_parser_identity,
     parse_full_ast_module,
 )
-from onec_runtime.bsl.lexer import Token
-from onec_runtime.bsl.parser_target import BslParseError
-from onec_runtime.bsl.source_maps import source_sha256
+from onec_runtime.bsl.language.lexer import Token
+from onec_runtime.bsl.language.parser_target import BslParseError
+from onec_runtime.bsl.source.artifacts import source_sha256
 
 
 def _reachable_values(root: object) -> tuple[object, ...]:
@@ -170,7 +170,7 @@ def test_rejects_bare_statement_but_accepts_call_statement() -> None:
     with pytest.raises(BslParseError) as caught:
         parse_full_ast_module("Процедура P()\nX.Свойство;\nКонецПроцедуры")
 
-    assert caught.value.code == "bare_access_chain_statement"
+    assert caught.value.code == "unexpected_token"
     assert parse_full_ast_module(
         "Процедура P()\nX.Свойство();\nКонецПроцедуры"
     ).methods[0].bare_names == (BareName("X", "x", BareNameKind.READ),)

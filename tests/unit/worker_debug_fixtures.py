@@ -20,7 +20,7 @@ from onec_runtime.bsl import (
 )
 from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
 from onec_runtime.bsl.module_universe import lower_resolved_worker_module
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.worker_dependency_resolver import resolve_worker_dependencies
 from onec_runtime.execution.common import NotebookCommonParser
 from onec_runtime.execution.snapshot_binding import RoutePreparationSnapshot, SnapshotRouteBinding

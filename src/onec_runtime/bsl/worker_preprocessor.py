@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from onec_runtime.bsl.lexer import Token
-from onec_runtime.bsl.parser_target import BslParseError
-from onec_runtime.bsl.source_maps import SourceSpan
+from onec_runtime.bsl.language.lexer import Token
+from onec_runtime.bsl.language.parser_target import BslParseError
+from onec_runtime.bsl.source.coordinates import LineIndex
 
 
 _TRUE_SYMBOLS = frozenset({"сервер", "server"})
@@ -62,7 +62,10 @@ class _ExpressionParser:
     def parse(self) -> bool:
         if not self._tokens:
             self._fail("empty preprocessor expression")
-        value = self._parse_or()
+        try:
+            value = self._parse_or()
+        except RecursionError as error:
+            raise WorkerPreprocessorError.recursion_limit(self._tokens, self._index) from error
         if self._index != len(self._tokens):
             self._fail("unexpected token in preprocessor expression")
         return value
@@ -100,7 +103,7 @@ class _ExpressionParser:
             return False
         raise WorkerPreprocessorError(
             f"Unknown server preprocessor symbol {token.text!r} at {token.start}",
-            span=SourceSpan(token.start, token.end),
+            span=token.span,
             code="unknown_symbol",
         )
 
@@ -117,20 +120,15 @@ class _ExpressionParser:
         token = self._tokens[min(self._index, len(self._tokens) - 1)]
         raise WorkerPreprocessorError(
             f"{message} at {token.start}",
-            span=SourceSpan(token.start, token.end),
+            span=token.span,
             code="invalid_expression",
         )
-
-
-def _directive_end(source: str, token: Token) -> int:
-    newline = source.find("\n", token.end)
-    return len(source) if newline < 0 else newline + 1
 
 
 def _error(token: Token, message: str, code: str) -> WorkerPreprocessorError:
     return WorkerPreprocessorError(
         f"{message} at {token.start}",
-        span=SourceSpan(token.start, token.end),
+        span=token.span,
         code=code,
     )
 
@@ -164,6 +162,7 @@ def select_server_effective_tokens(
     """Return original tokens belonging to the server-effective source branch."""
     selected: list[Token] = []
     stack: list[_ConditionalFrame] = []
+    lines = None
     active = True
     index = 0
     while index < len(tokens):
@@ -174,15 +173,13 @@ def select_server_effective_tokens(
             index += 1
             continue
 
-        line_start = max(
-            source.rfind("\n", 0, token.start),
-            source.rfind("\r", 0, token.start),
-        ) + 1
-        if source[line_start : token.start].strip():
+        if lines is None:
+            lines = LineIndex(source)
+        line = lines.line_range(lines.offset_to_line_column(token.start)[0])
+        if source[line.start : token.start].strip():
             raise _error(token, "preprocessor directive must start its line", "invalid_directive")
-        end = _directive_end(source, token)
         next_index = index + 1
-        while next_index < len(tokens) and tokens[next_index].start < end:
+        while next_index < len(tokens) and tokens[next_index].start < line.end:
             next_index += 1
         directive = tokens[index:next_index]
         index = next_index

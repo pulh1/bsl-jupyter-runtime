@@ -10,7 +10,7 @@ from onec_runtime.bsl.module_catalog import (
     CommonModuleDescriptor,
 )
 from onec_runtime.bsl.platform_globals import WORKER_PLATFORM_GLOBALS
-from onec_runtime.bsl.source_maps import SourceSpan
+from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.worker_projection_model import (
     BareName,
     BareNameKind,

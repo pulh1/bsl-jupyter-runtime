@@ -17,7 +17,7 @@ from onec_runtime.capture_evaluation import (
 )
 from onec_runtime.capture_values import VariableRole
 from onec_runtime.bsl.diagnostics import WorkerDiagnosticArtifact
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.errors import BslExecutionError, ProtocolError, StaleCaptureError
 from onec_runtime.execution.arbiter import (
     CancelledBeforeEffect,

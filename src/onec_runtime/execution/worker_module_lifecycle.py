@@ -22,7 +22,7 @@ from onec_runtime.bsl.module_universe import (
 )
 from onec_runtime.bsl.worker_dependency_resolver import ResolvedModulePlan
 from onec_runtime.bsl.diagnostics import VisibleSourceContext
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.source_maps import SourceUnitRef
 from onec_runtime.errors import ProtocolError, StaleWorkerGeneration
 from onec_runtime.execution.arbiter import (
@@ -80,8 +80,8 @@ class WorkerModuleArtifactPreparer:
         ):
             raise ProtocolError("Worker parsed source graph does not match preparation")
         parser_identity = (
-            self._parser.metadata.parser_identity_sha256,
-            self._parser.metadata.parsergen_package_sha256 or "",
+            self._parser.manifest.identity_sha256,
+            self._parser.manifest.parsergen_package_sha256 or "",
         )
         artifacts: list[WorkerModuleArtifact] = []
         for unit, model, plan, retained in zip(

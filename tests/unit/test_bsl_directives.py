@@ -4,8 +4,8 @@ from collections.abc import Sequence
 
 import pytest
 
-from onec_runtime.bsl.lexer import Token, tokenize
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.lexer import KEYWORDS, Token, tokenize
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 
 
 def _directive_lines(
@@ -80,7 +80,7 @@ def test_raw_russian_directives_parse_with_original_spans_and_decoration() -> No
         tuple(token for token in tokens if token.start >= decoration_start),
         "Модуль",
     )
-    method = module.Elements.Item
+    method = module.Elements.Items[0]
     decoration = method.Decorations[0]
     assert decoration.Name == "НаСервере"
     assert (decoration.span.start, decoration.span.end) == (
@@ -156,7 +156,7 @@ def test_use_is_contextual_directive_and_valid_parameter_name() -> None:
         for token in module_tokens
         if token.text.casefold() == "использовать"
     ) == ("ID", "ID")
-    assert module.Elements.Item.Declaration.Parameters.Items[0].Name == "Использовать"
+    assert module.Elements.Items[0].Declaration.Parameters.Items[0].Name == "Использовать"
 
 
 @pytest.mark.parametrize(
@@ -184,4 +184,6 @@ def test_preprocessor_only_keywords_are_identifiers_outside_hash(
     module = PythonParserTarget.from_generated().parse_tokens_ast(tokens, "Модуль")
 
     assert next(token for token in tokens if token.text == identifier).type == "ID"
-    assert module.Elements.Item.Declaration.Parameters.Items[0].Name == identifier
+    assert module.Elements.Items[0].Declaration.Parameters.Items[0].Name == identifier
+    # Capture and Worker validate names against the full public vocabulary.
+    assert tokenize(f"# {identifier}")[1].type == KEYWORDS[identifier.upper()]

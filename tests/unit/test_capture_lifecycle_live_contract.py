@@ -9,7 +9,8 @@ import sys
 import pytest
 
 from onec_runtime.bsl import LoweringMode, SemanticNotebookLowerer
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.kernel import COMMON_MODULE_PROPERTY_ID, SERVER_COMMON_MODULE_OBJECT_ID
 
 
@@ -38,7 +39,7 @@ def test_live_capture_sources_lower_and_parse(failure_kind: str, value: int) -> 
         live._corrected_capture_source(value),
     ):
         lowered = lowerer.lower(source, mode=LoweringMode.CAPTURE)
-        parser.parse(lowered.source, "БлокНоутбука")
+        parser.parse_tokens_ast(tokenize(lowered.source), "БлокНоутбука")
 
 
 def test_live_capture_uses_executable_fixture_frame_outside_kernel() -> None:
@@ -55,7 +56,7 @@ def test_live_capture_uses_executable_fixture_frame_outside_kernel() -> None:
     lowered = SemanticNotebookLowerer(parser).lower(
         live._main_fixture_capture_source(), mode=LoweringMode.MAIN,
     )
-    parser.parse(lowered.source, "БлокНоутбука")
+    parser.parse_tokens_ast(tokenize(lowered.source), "БлокНоутбука")
 
 
 def test_live_capture_gate_skips_before_harness_by_default(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields, is_dataclass, replace
 from hashlib import sha256
@@ -14,13 +13,14 @@ from threading import RLock
 from typing import Any, Literal
 from weakref import ReferenceType, WeakKeyDictionary, ref
 
-from onec_runtime.bsl.lexer import BslLexError, tokenize
+from onec_runtime.bsl.language.access import Access
+from onec_runtime.bsl.language.lexer import BslLexError, tokenize
 from onec_runtime.bsl.module_catalog import (
     CommonModuleCatalogSnapshot,
     CommonModuleDescriptor,
     CommonModuleScope,
 )
-from onec_runtime.bsl.parser_target import (
+from onec_runtime.bsl.language.parser_target import (
     BslParseError,
     PythonParserTarget,
     parse_raw_module,
@@ -280,8 +280,8 @@ def analyze_worker_module(
         root,
         tokens,
         parser_identity=(
-            parser_target.metadata.parser_identity_sha256,
-            parser_target.metadata.parsergen_package_sha256 or "",
+            parser_target.manifest.identity_sha256,
+            parser_target.manifest.parsergen_package_sha256 or "",
         ),
     )
     return (
@@ -593,15 +593,11 @@ def _analyze_parsed_worker_module(
                 AMBIGUOUS_BINDING,
             )
     identifier_spans: dict[str, SourceSpan] = {}
-    for_token_starts: list[int] = []
     for token in tokens:
         if token.type == "ID":
             identifier_spans.setdefault(
                 token.text.casefold(), SourceSpan(token.start, token.end)
             )
-        elif token.type == "ДЛЯ":
-            for_token_starts.append(token.start)
-    loop_token_starts = tuple(for_token_starts)
     context = WorkerModuleAnalysisContext(
         frozenset(module_names),
         frozenset(method_names),
@@ -612,9 +608,7 @@ def _analyze_parsed_worker_module(
     exported_methods: list[str] = []
     method_analyses: list[WorkerMethodAnalysis] = []
 
-    elements = root.Elements
-    while elements.Item is not None:
-        item = elements.Item
+    for item in root.Elements.Items:
         if type(item).__name__ != "Method":
             for node in _walk_ast(item):
                 kind = type(node).__name__
@@ -624,23 +618,23 @@ def _analyze_parsed_worker_module(
                         _source_span(node.span),
                         DYNAMIC_EXECUTE,
                     )
-                if kind != "AccessChain":
+                if kind not in {"SimpleStatement", "AccessChain"}:
                     continue
-                normalized = node.Root.casefold()
+                access = Access.from_node(node)
+                normalized = access.root_name.casefold()
                 if (
                     normalized in module_names
                     or normalized in _PLATFORM_GLOBALS
                 ):
                     continue
-                if normalized in method_names and node.Arguments is not None:
+                if normalized in method_names and access.root_is_call:
                     continue
                 if normalized in catalog_by_name:
                     raise _analysis_error(
                         "common module dependency is unsupported in module scope",
-                        _source_span(node.span),
+                        _source_span(access.span),
                         MODULE_SCOPE_DEPENDENCY,
                     )
-        elements = elements.Rest
 
     for method in methods:
         declaration = method.Declaration
@@ -661,10 +655,7 @@ def _analyze_parsed_worker_module(
                 first_statement_start,
             )
         )
-        executable_body = _executable_body(
-            declaration.Body.Code,
-            loop_token_starts,
-        )
+        executable_body = _executable_body(declaration.Body.Code)
         shadowed = set(module_names)
         if declaration.Parameters is not None:
             shadowed |= {item.Name.casefold() for item in declaration.Parameters.Items}
@@ -674,7 +665,7 @@ def _analyze_parsed_worker_module(
             for name in local.Names
         }
 
-        accesses: list[Any] = []
+        accesses: list[Access] = []
         for node in _walk_ast(declaration.Body.Code):
             kind = type(node).__name__
             if kind == "ExecuteStatement":
@@ -683,25 +674,20 @@ def _analyze_parsed_worker_module(
                     _source_span(node.span),
                     DYNAMIC_EXECUTE,
                 )
-            if kind in {"ForEachStatement", "ForRangeStatement"}:
+            if kind in {"ForEachHeader", "ForRangeHeader"}:
                 shadowed.add(node.Variable.casefold())
-            if kind == "SimpleStatement" and node.Value is not None:
-                target = node.Target
-                if (
-                    type(target).__name__ == "AccessChain"
-                    and target.Arguments is None
-                    and not target.Postfix
-                ):
-                    shadowed.add(target.Root.casefold())
-            if kind == "AccessChain":
-                accesses.append(node)
+            if kind in {"SimpleStatement", "AccessChain"}:
+                access = Access.from_node(node)
+                if access.assignment is not None and not access.postfix:
+                    shadowed.add(access.root_name.casefold())
+                accesses.append(access)
 
         dependency_uses: list[tuple[str, DependencyUse]] = []
         for node in accesses:
-            normalized = node.Root.casefold()
+            normalized = node.root_name.casefold()
             if normalized in shadowed or normalized in _PLATFORM_GLOBALS:
                 continue
-            if normalized in method_names and node.Arguments is not None:
+            if normalized in method_names and node.root_is_call:
                 continue
             descriptor = catalog_by_name.get(normalized)
             if descriptor is None:
@@ -838,11 +824,7 @@ def _prepare_isolated_worker_method(
     root, tokens = parsed
 
     def analyze() -> _IsolatedWorkerMethodAnalysis | None:
-        elements: list[Any] = []
-        cursor = root.Elements
-        while cursor.Item is not None:
-            elements.append(cursor.Item)
-            cursor = cursor.Rest
+        elements = root.Elements.Items
         if (
             root.Declarations
             or len(elements) != 1
@@ -854,13 +836,7 @@ def _prepare_isolated_worker_method(
         declaration = method.Declaration
         local_method_span = _source_span(method.span)
         absolute_method_span = _offset_source_span(local_method_span, method_span.start)
-        loop_token_starts = tuple(
-            token.start for token in tokens if token.type == "ДЛЯ"
-        )
-        local_executable_body = _executable_body(
-            declaration.Body.Code,
-            loop_token_starts,
-        )
+        local_executable_body = _executable_body(declaration.Body.Code)
         executable_body = _offset_source_span(
             local_executable_body,
             method_span.start,
@@ -882,7 +858,7 @@ def _prepare_isolated_worker_method(
             for name in local.Names
         }
 
-        accesses: list[Any] = []
+        accesses: list[Access] = []
         for node in _walk_ast(declaration.Body.Code):
             kind = type(node).__name__
             if kind == "ExecuteStatement":
@@ -891,28 +867,23 @@ def _prepare_isolated_worker_method(
                     _offset_source_span(_source_span(node.span), method_span.start),
                     DYNAMIC_EXECUTE,
                 )
-            if kind in {"ForEachStatement", "ForRangeStatement"}:
+            if kind in {"ForEachHeader", "ForRangeHeader"}:
                 shadowed.add(node.Variable.casefold())
-            if kind == "SimpleStatement" and node.Value is not None:
-                target = node.Target
-                if (
-                    type(target).__name__ == "AccessChain"
-                    and target.Arguments is None
-                    and not target.Postfix
-                ):
-                    shadowed.add(target.Root.casefold())
-            if kind == "AccessChain":
-                accesses.append(node)
+            if kind in {"SimpleStatement", "AccessChain"}:
+                access = Access.from_node(node)
+                if access.assignment is not None and not access.postfix:
+                    shadowed.add(access.root_name.casefold())
+                accesses.append(access)
 
         catalog_by_name = {
             item.canonical_name.casefold(): item for item in catalog.modules
         }
         dependency_uses: list[tuple[str, DependencyUse]] = []
         for node in accesses:
-            normalized = node.Root.casefold()
+            normalized = node.root_name.casefold()
             if normalized in shadowed or normalized in _PLATFORM_GLOBALS:
                 continue
-            if normalized in context.method_names and node.Arguments is not None:
+            if normalized in context.method_names and node.root_is_call:
                 continue
             descriptor = catalog_by_name.get(normalized)
             if descriptor is None:
@@ -1629,11 +1600,9 @@ def _compose_worker_module_source(plan: _AliasTransformPlan) -> MappedSource:
 
 
 def _module_methods(root: Any) -> Iterable[Any]:
-    elements = root.Elements
-    while elements.Item is not None:
-        if type(elements.Item).__name__ == "Method":
-            yield elements.Item
-        elements = elements.Rest
+    for item in root.Elements.Items:
+        if type(item).__name__ == "Method":
+            yield item
 
 
 def _preferred_line_ending(source: str) -> str:
@@ -1730,33 +1699,32 @@ def _declaration_end(declaration: Any, tokens: tuple[Any, ...]) -> int:
     return delimiter.end if delimiter is not None else declaration.span.end
 
 
-def _executable_body(code: Any, for_token_starts: tuple[int, ...]) -> SourceSpan:
-    if code.First is None:
+def _executable_body(code: Any) -> SourceSpan:
+    if not code.Items:
         return SourceSpan(code.span.end, code.span.end)
-    start = code.First.span.start
-    if type(code.First).__name__ in {"ForEachStatement", "ForRangeStatement"}:
-        # The generated loop-node spans omit their leading `Для` token.
-        start = for_token_starts[bisect_left(for_token_starts, code.span.start)]
+    start = code.Items[0].span.start
     return SourceSpan(start, code.span.end)
 
 
-def _dependency_category(node: Any) -> Literal["call", "access", "value"]:
-    if node.Arguments is not None:
+def _dependency_category(node: Access) -> Literal["call", "access", "value"]:
+    from onec_runtime.bsl.language import generated_semantic_parser as ast
+
+    if node.root_is_call:
         raise _analysis_error(
             "common module object cannot be called directly",
             _source_span(node.span),
             AMBIGUOUS_BINDING,
         )
-    if not node.Postfix:
+    if not node.postfix:
         return "value"
-    first = node.Postfix[0]
-    if type(first).__name__ != "MemberAccess":
+    first = node.postfix[0]
+    if isinstance(first, ast.IndexAccess):
         raise _analysis_error(
             "common module dependency access is ambiguous",
             _source_span(node.span),
             AMBIGUOUS_BINDING,
         )
-    return "call" if first.Arguments is not None else "access"
+    return "call" if isinstance(first, ast.MethodCall) else "access"
 
 
 def _analysis_error(

@@ -35,7 +35,8 @@ from onec_runtime.bsl.source_maps import (
     SourceUnitRef,
     source_sha256,
 )
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.config import RuntimeConfig
 from onec_runtime.errors import (
     BslExecutionError,
@@ -71,7 +72,7 @@ def test_worker_artifact_stage_instruction_has_exact_identity_without_active_swa
     assert sha256("модульа".encode("utf-8")).hexdigest() in stage.instruction
     assert "RuntimeWorkerActiveGeneration" not in stage.instruction
     assert base64.b64encode(b"epf-payload").decode("ascii") not in repr(stage)
-    PythonParserTarget.from_generated().parse(stage.instruction, "Модуль")
+    PythonParserTarget.from_generated().parse_tokens_ast(tokenize(stage.instruction), "Модуль")
 
 
 def test_single_stage_instruction_keeps_legacy_marker_and_name_result() -> None:

@@ -13,7 +13,7 @@ from time import monotonic
 
 from onec_runtime.artifacts import ArtifactWriter, utc_now
 from onec_runtime.bsl import LoweringMode, SemanticNotebookLowerer, WorkerExport
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.config import RuntimeConfig
 from integration.zup_worker_universe_acceptance import (
     run_worker_universe_zup_acceptance,

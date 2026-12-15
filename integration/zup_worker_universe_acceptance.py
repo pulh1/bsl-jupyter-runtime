@@ -41,7 +41,7 @@ from onec_runtime.bsl.module_universe import (
     AnalyzedWorkerModule,
     analyze_resolved_worker_module,
 )
-from onec_runtime.bsl.parser_artifact_identity import verify_parser_artifact_manifest
+from onec_runtime.bsl.language.parser_artifact_identity import verify_parser_artifact_manifest
 from onec_runtime.config import RuntimeConfig
 from onec_runtime.errors import (
     BslExecutionError,
@@ -102,11 +102,11 @@ def require_clean_runtime_tree(workspace_root: Path) -> None:
 
 def active_parser_acceptance_checkpoint() -> dict[str, object]:
     """Bind live acceptance to the sole active full-AST parser artifact."""
-    from onec_runtime.bsl import generated_semantic_parser as full_generated
+    from onec_runtime.bsl.language import generated_semantic_parser as full_generated
 
     workspace_root = Path(__file__).parents[1].resolve()
     require_clean_runtime_tree(workspace_root)
-    full_relative = Path("src/onec_runtime/bsl/generated_semantic_parser.py")
+    full_relative = Path("src/onec_runtime/bsl/language/generated_semantic_parser.py")
     try:
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"],

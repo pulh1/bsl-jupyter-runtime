@@ -8,7 +8,7 @@ import pytest
 from onec_runtime.bsl import SourceUnitKind
 from onec_runtime.bsl.diagnostics import VisibleSourceContext
 from onec_runtime.bsl.module_universe import analyze_worker_module, lower_worker_module
-from onec_runtime.bsl.parser_target import PythonParserTarget, parse_raw_module
+from onec_runtime.bsl.language.parser_target import PythonParserTarget, parse_raw_module
 from onec_runtime.config import RuntimeConfig
 from onec_runtime.server_worker import (
     NotebookWorkerArtifactBuilder,

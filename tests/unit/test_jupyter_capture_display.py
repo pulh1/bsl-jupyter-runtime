@@ -6,7 +6,7 @@ import pytest
 from IPython.core.formatters import HTMLFormatter, PlainTextFormatter
 
 from onec_runtime.bsl import SourceSpan
-from onec_runtime.bsl.module_syntax import MethodSyntaxInfo
+from onec_runtime.bsl.language.module_syntax import MethodSyntaxInfo
 from onec_runtime.capture_evaluation import (
     CaptureEvaluationKind,
     CaptureEvaluationTiming,

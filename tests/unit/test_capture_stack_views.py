@@ -1,14 +1,14 @@
+import sys
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import httpx
 import pytest
 
 from onec_runtime.bsl.full_ast_worker_projection import (
     full_ast_parser_identity, parse_full_ast_module,
 )
-from onec_runtime.bsl.module_syntax import ModuleIdentity, ModuleSyntaxRegistry
+from onec_runtime.bsl.language.module_syntax import ModuleIdentity, ModuleSyntaxRegistry
 from onec_runtime.capture_source import SourceVersionRef
 from onec_runtime.errors import (
     ProtocolError,
@@ -75,6 +75,38 @@ def setup_stack(*, sources=None, runtime=(), registry=None, parser=None, clock=N
 
 def forbidden(*args, **kwargs):
     raise AssertionError("unexpected source/parser operation")
+
+
+def test_frame_method_enrichment_keeps_cr_directives_on_their_own_lines():
+    source = "#Область А\rПроцедура P(A)\rКонецПроцедуры\r#КонецОбласти"
+    pin = SourceVersionRef.worker(artifact_id="fixture", generation=1, source_text=source)
+    resolved = api().ResolvedFrameSource("Common.Module", 2, IDENTITY, pin)
+    adapter, _, _ = setup_stack(sources={0: resolved})
+
+    frame = adapter.stack[0].with_method()
+
+    assert frame.method_status == "resolved"
+    assert (frame.method.name, frame.method.parameters) == ("P", ("A",))
+    assert (frame.method.start_line, frame.method.end_line) == (2, 3)
+
+
+@pytest.mark.parametrize("condition", [False, True])
+def test_frame_method_enrichment_degrades_on_parser_recursion_limit(condition):
+    depth = sys.getrecursionlimit()
+    if condition:
+        expression = "(" * depth + "Сервер" + ")" * depth
+        source = f"#Если {expression} Тогда\n{SOURCE}\n#КонецЕсли"
+    else:
+        expression = "(" * depth + "Arg" + ")" * depth
+        source = SOURCE.replace("X = 1", f"X = {expression}")
+    pin = SourceVersionRef.worker(artifact_id="fixture", generation=1, source_text=source)
+    resolved = api().ResolvedFrameSource("Common.Module", 2, IDENTITY, pin)
+    adapter, _, _ = setup_stack(sources={0: resolved}, max_source_bytes=len(source.encode()))
+
+    frame = adapter.stack[0].with_method()
+
+    assert frame.method is None
+    assert (frame.method_status, frame.method_reason) == ("unavailable", "parse_unavailable")
 
 
 def test_fast_pages_are_fresh_immutable_and_render_without_parsing(monkeypatch):
@@ -406,7 +438,7 @@ def test_export_shared_pin_reads_once_and_reuses_exact_registry_version(tmp_path
 
 
 def test_basic_and_native_paths_never_call_generated_parser(monkeypatch):
-    from onec_runtime.bsl.parser_target import PythonParserTarget
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     monkeypatch.setattr(PythonParserTarget, "parse_tokens_ast", forbidden)
     adapter, _, _ = setup_stack()
     assert "Common.RunFixture" in str(adapter.stack[:2])

@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 
-from onec_runtime.bsl.module_syntax import ModuleSyntaxRegistry
+from onec_runtime.bsl.language.module_syntax import ModuleSyntaxRegistry
 from onec_runtime.capture_inspection import LocalStackAdapter, RuntimeFrameMarker
 from onec_runtime.errors import CaptureSourceUnavailableError, ProtocolError, StaleCaptureError
 from onec_runtime.execution.capture.scope import CaptureScope

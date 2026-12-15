@@ -15,7 +15,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Protocol, cast, overload
 
-from onec_runtime.bsl.lexer import KEYWORDS
+from onec_runtime.bsl.language.lexer import KEYWORDS
 from onec_runtime.errors import (
     CaptureBusyError,
     CaptureEvaluationPendingError,

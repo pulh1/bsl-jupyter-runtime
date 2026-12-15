@@ -134,9 +134,9 @@ class _Runtime:
             VisibleSourceContext,
             normalize_source_error,
         )
-        from onec_runtime.bsl.lexer import BslLexError
+        from onec_runtime.bsl.language.lexer import BslLexError
         from onec_runtime.bsl.notebook_cells import split_notebook_cell
-        from onec_runtime.bsl.parser_target import BslParseError, PythonParserTarget
+        from onec_runtime.bsl.language.parser_target import BslParseError, PythonParserTarget
         from onec_runtime.bsl.source_maps import (
             SourceUnitKind,
             SourceUnitRef,
@@ -430,7 +430,7 @@ def _capture_execution_diagnostic(
         remap_platform_diagnostic,
     )
     from onec_runtime.bsl.notebook_cells import split_notebook_cell
-    from onec_runtime.bsl.parser_target import PythonParserTarget
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.bsl.source_maps import SourceUnitKind, SourceUnitRef
 
     unit = SourceUnitRef(

@@ -196,7 +196,7 @@ def test_product_wheels_exclude_repository_support(tmp_path: Path) -> None:
     with zipfile.ZipFile(wheels["onec-interactive-runtime-core"]) as archive:
         members = set(archive.namelist())
         assert {
-            "onec_runtime/bsl/generated_semantic_parser.py",
+            "onec_runtime/bsl/language/generated_semantic_parser.py",
             "onec_runtime/bsl/module_catalog.py",
             "onec_runtime/bsl/module_universe.py",
             "onec_runtime/worker_universe.py",
@@ -264,7 +264,7 @@ def test_only_core_wheel_contains_runtime_and_extension_bundle(
     core_markers = {
         "onec_runtime/__init__.py",
         "onec_runtime/session.py",
-        "onec_runtime/bsl/generated_semantic_parser.py",
+        "onec_runtime/bsl/language/generated_semantic_parser.py",
     }
 
     with zipfile.ZipFile(wheels["onec-interactive-runtime-core"]) as archive:

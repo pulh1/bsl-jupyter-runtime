@@ -37,7 +37,7 @@ from onec_runtime.bsl.diagnostics import (
     WorkerDiagnosticArtifact,
     remap_worker_stage_diagnostic,
 )
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.source_maps import (
     SourceArtifactRef,
     SourceMap,

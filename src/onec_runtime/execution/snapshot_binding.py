@@ -22,7 +22,7 @@ from onec_runtime.bsl.notebook_cells import NotebookCellProjection
 from onec_runtime.bsl.notebook_methods import (
     NotebookMethodSet, merge_notebook_methods,
 )
-from onec_runtime.bsl.parser_target import PythonParserTarget
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.source_maps import (
     SourceArtifactKind, SourceSpan, SourceTransformBuilder,
 )

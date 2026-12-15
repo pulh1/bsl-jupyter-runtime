@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 
+from onec_runtime.bsl.language import generated_semantic_parser
+from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
 from onec_runtime.bsl.module_catalog import (
     CommonModuleCatalogSnapshot,
     CommonModuleDescriptor,
     CommonModuleScope,
 )
-from onec_runtime.bsl.source_maps import SourceSpan
+from onec_runtime.bsl.language.parser_artifact_identity import build_parser_artifact_manifest
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
+from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.worker_dependency_resolver import (
     AMBIGUOUS_BINDING,
     MODULE_SCOPE_DEPENDENCY,
@@ -282,10 +286,33 @@ def test_previous_plan_must_belong_to_same_source_version():
         )
 
 
-def test_previous_plan_must_use_the_same_parser_artifact() -> None:
-    model = _model()
+def test_previous_plan_must_use_the_same_parser_artifact(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = "Процедура P() КонецПроцедуры"
+    model = parse_full_ast_module(source)
     previous = resolve_worker_dependencies(model, _snapshot())
-    reparsed = replace(model, parser_identity=("3" * 64, "4" * 64))
+    installed = PythonParserTarget.from_generated().manifest
+    grammar = Path(__file__).parents[2] / "grammar" / "bsl-server-strict.grammar"
+    other = build_parser_artifact_manifest(
+        backend_id=installed.backend_id,
+        artifact_role="test-repackaged-parser",
+        grammar_bytes=grammar.read_bytes(),
+        parsergen_package_sha256=installed.parsergen_package_sha256,
+        entrypoints=installed.entrypoints,
+        lookahead=installed.lookahead,
+        production_names=installed.production_names,
+        optimizer_options=installed.optimizer_options,
+        codegen_options=installed.codegen_options,
+    )
+    monkeypatch.setattr(
+        generated_semantic_parser, "PARSER_ARTIFACT_MANIFEST_JSON", other.to_json(),
+    )
+    reparsed = parse_full_ast_module(source)
+
+    assert other.grammar_source_sha256 == installed.grammar_source_sha256
+    assert reparsed.source_sha256 == model.source_sha256
+    package = installed.parsergen_package_sha256
+    assert model.parser_identity == (installed.identity_sha256, package)
+    assert reparsed.parser_identity == (other.identity_sha256, package)
 
     with pytest.raises(ValueError, match="same source"):
         resolve_worker_dependencies(reparsed, _snapshot(), previous=previous)

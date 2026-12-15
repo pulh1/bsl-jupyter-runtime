@@ -2,7 +2,7 @@
 
 import pytest
 
-from onec_runtime.bsl.module_syntax import ModuleIdentity
+from onec_runtime.bsl.language.module_syntax import ModuleIdentity
 from onec_runtime.capture_inspection import ResolvedFrameSource
 from onec_runtime.capture_source import SourceVersionRef
 from onec_runtime.capture_values import ValueNode, VariableRole
@@ -135,7 +135,7 @@ def test_bridge_passes_session_source_resolution_to_saved_stack() -> None:
 
 
 def test_frame_role_pages_and_exact_names_use_saved_source_and_native_level() -> None:
-    from onec_runtime.bsl.module_syntax import ModuleIdentity
+    from onec_runtime.bsl.language.module_syntax import ModuleIdentity
     from onec_runtime.capture_inspection import ResolvedFrameSource
     from onec_runtime.capture_source import SourceVersionRef
 

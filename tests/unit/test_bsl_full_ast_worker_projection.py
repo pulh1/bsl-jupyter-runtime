@@ -8,15 +8,16 @@ from types import FunctionType, ModuleType
 
 import pytest
 
-from onec_runtime.bsl import generated_semantic_parser as generated
+from onec_runtime.bsl.language import generated_semantic_parser as generated
 from onec_runtime.bsl.full_ast_worker_projection import (
     full_ast_parser_identity,
     parse_full_ast_module,
     project_full_ast_module,
 )
-from onec_runtime.bsl.lexer import Token, tokenize
-from onec_runtime.bsl.parser_target import BslParseError, PythonParserTarget
-from onec_runtime.bsl.source_maps import SourceSpan, source_sha256
+from onec_runtime.bsl.language.lexer import Token, tokenize
+from onec_runtime.bsl.language.parser_target import BslParseError, PythonParserTarget, parse_raw_module
+from onec_runtime.bsl.source.artifacts import source_sha256
+from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.worker_preprocessor import select_server_effective_tokens
 from onec_runtime.bsl.worker_projection_model import (
     BareName,
@@ -53,15 +54,36 @@ def test_shared_syntax_records_source_order_parameters_and_line_boundaries() -> 
     assert profiler.parser_calls.full_module_parses == 1
 
 
-def test_shared_syntax_uses_the_same_server_effective_branch() -> None:
-    source = (
-        "#Если Клиент Тогда\nПроцедура ClientOnly()\nКонецПроцедуры\n"
-        "#Иначе\nПроцедура ServerOnly(Arg)\nКонецПроцедуры\n#КонецЕсли"
+@pytest.mark.parametrize("eols", [("\n",), ("\r\n",), ("\r",), ("\r\n", "\r", "\n")])
+def test_shared_syntax_uses_the_same_server_effective_branch(eols) -> None:
+    lines = (
+        "  #Область API // 🌍",
+        "#Если Клиент Тогда",
+        "Процедура ClientOnly()",
+        "КонецПроцедуры",
+        "\t#Иначе",
+        "Процедура ServerOnly(Arg)",
+        "КонецПроцедуры",
+        "#КонецЕсли",
+        "#КонецОбласти",
     )
-    model = parse_full_ast_module(source)
-    assert [m.name for m in model.syntax_index.methods] == ["ServerOnly"]
-    assert model.syntax_index.method_at_line(2) is None
-    assert model.syntax_index.method_at_line(5).parameters == ("Arg",)
+    source = "".join(
+        line + eols[i % len(eols)] for i, line in enumerate(lines[:-1])
+    ) + lines[-1]
+    raw, tokens = parse_raw_module(source, PythonParserTarget.from_generated())
+    assert raw.Elements.Items[0].Declaration.Name == "ClientOnly"
+    assert raw.Elements.Items[1].Declaration.Name == "ServerOnly"
+    assert tokens == tuple(tokenize(source))
+
+    index = parse_full_ast_module(source).syntax_index
+    method, = index.methods
+    assert (method.name, method.parameters) == ("ServerOnly", ("Arg",))
+    assert (method.start_line, method.end_line) == (6, 7)
+    assert method.span == SourceSpan(
+        source.index("Процедура ServerOnly"), source.rindex("КонецПроцедуры") + len("КонецПроцедуры")
+    )
+    assert index.method_at_line(3) is None
+    assert index.method_at_line(6) is method
 
 
 def test_neutral_full_ast_module_api_preserves_extracted_model() -> None:
@@ -212,10 +234,8 @@ def test_full_ast_rejects_bare_access_chain() -> None:
     with pytest.raises(BslParseError) as caught:
         parse_full_ast_module(source)
 
-    assert caught.value.span == SourceSpan(
-        source.index("Имя.Свойство"),
-        source.index("Имя.Свойство") + len("Имя.Свойство"),
-    )
+    assert caught.value.code == "unexpected_token"
+    assert caught.value.span == SourceSpan(source.index(";"), source.index(";"))
 
 
 def test_call_inside_index_does_not_turn_bare_target_into_call_statement() -> None:
@@ -223,11 +243,8 @@ def test_call_inside_index_does_not_turn_bare_target_into_call_statement() -> No
 
     with pytest.raises(BslParseError) as caught:
         parse_full_ast_module(source)
-    assert caught.value.code == "bare_access_chain_statement"
-    assert caught.value.span == SourceSpan(
-        source.index("X[Y()]"),
-        source.index(";"),
-    )
+    assert caught.value.code == "unexpected_token"
+    assert caught.value.span == SourceSpan(source.index(";"), source.index(";"))
 
 
 @pytest.mark.parametrize(
@@ -380,26 +397,24 @@ def test_typed_scope_dispatch_rejects_new_field_on_existing_node() -> None:
         full_ast_worker_projection._validate_node_field_schema(changed_classes)
 
 
-def test_scope_extractor_does_not_dispatch_expression_wrappers_as_calls() -> None:
-    source = (
-        "Процедура P()\n"
-        + "".join(
-            f"Результат{index} = A + B * C - D / E;\n" for index in range(50)
-        )
-        + "КонецПроцедуры"
-    )
+def test_scope_extractor_walks_binary_expressions_iteratively() -> None:
+    expression = "A" + " + B * C" * 2_000 + " - D / E"
+    source = f"Процедура P()\nРезультат = {expression};\nКонецПроцедуры"
     tokens = tuple(tokenize(source))
     effective = select_server_effective_tokens(source, tokens)
     root = PythonParserTarget.from_generated().parse_tokens_ast(effective, "Модуль")
     profile = cProfile.Profile()
 
-    profile.runcall(
+    model = profile.runcall(
         project_full_ast_module,
         source,
         root,
         effective,
         parser_identity=full_ast_parser_identity(),
     )
+    assert [item.name for item in model.methods[0].bare_names] == [
+        "Результат", "A", "B", "C", "D", "E"
+    ]
 
     traversal_calls = sum(
         total_calls
@@ -420,26 +435,16 @@ def test_full_ast_generated_error_has_product_contract() -> None:
     assert caught.value.code == "unexpected_token"
 
 
-def test_projector_handles_5000_linked_statements_without_retaining_ast() -> None:
+def test_projector_handles_5000_statements_without_retaining_ast() -> None:
     source = "Процедура P()\n" + "Продолжить;\n" * 5_000 + "КонецПроцедуры"
-    span = SourceSpan(0, 0)
-    code: object = generated.CodeBlock(None, None, span)
-    for _ in range(5_000):
-        code = generated.CodeBlock(generated.ContinueStatement(span), code, span)
-    body = generated.MethodBody((), code, span)
-    declaration = generated.ProcedureDeclaration("P", None, None, body, span)
-    method = generated.Method((), None, declaration, SourceSpan(0, len(source)))
-    elements = generated.ModuleElements(
-        method,
-        generated.ModuleElements(None, None, span),
-        span,
-    )
-    root = generated.Module((), elements, span)
+    tokens = tuple(tokenize(source))
+    root = PythonParserTarget.from_generated().parse_tokens_ast(tokens, "Модуль")
+    assert len(root.Elements.Items[0].Declaration.Body.Code.Items) == 5_000
 
     model = project_full_ast_module(
         source,
         root,
-        (),
+        tokens,
         parser_identity=full_ast_parser_identity(),
     )
     reachable = _reachable_values(model)
