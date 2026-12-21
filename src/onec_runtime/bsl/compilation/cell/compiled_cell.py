@@ -29,6 +29,12 @@ class CallPlaceholder:
     path: tuple[str, ...]
     template_span: SourceSpan
 
+    def __post_init__(self) -> None:
+        if type(self.path) is not tuple or not self.path:
+            raise ValueError("call path must be a nonempty tuple")
+        if any(type(name) is not str or not name for name in self.path):
+            raise ValueError("call path requires nonempty names")
+
 
 Placeholder = FreeRootPlaceholder | CallPlaceholder
 
@@ -75,6 +81,17 @@ class BodyTemplate:
             span = placeholder.template_span
             if span.start < end or span.start == span.end or span.end > len(self.template.text):
                 raise ValueError("placeholder is outside or overlaps the template")
+            if isinstance(placeholder, CallPlaceholder):
+                # Binding uses these two spellings to locate the receiver and
+                # method. Dots, comments and whitespace in between stay intact.
+                path = placeholder.path
+                text = self.template.text
+                if (
+                    not text.startswith(path[0], span.start, span.end)
+                    or not text.endswith(path[-1], span.start, span.end)
+                    or (len(path) == 1 and span.length != len(path[0]))
+                ):
+                    raise ValueError("call path does not match the template")
             end = span.end
 
 

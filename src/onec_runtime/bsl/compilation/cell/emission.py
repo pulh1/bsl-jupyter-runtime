@@ -311,16 +311,13 @@ def emit_method(
             continue
         if use.root_kind is not AccessRootKind.FREE:
             continue
-        # R.M()[I] can use a module override for R.M. In R[I].M() or
-        # (R).M() the receiver is the result of an ordinary value lookup.
+        # R.M()[I] can use a module override for R.M. R[I].M() starts
+        # with an ordinary value lookup.
         if use.call_head is not None and use.call_head.qualified:
             edits.append(_helper_root(access, _RECEIVER))
-        elif use.outer_postfix or (
-            access.postfix
-            and (access.has_index or use.role is not AccessRole.VALUE)
-        ):
-            # Keep a callable base for indexes, steps outside parentheses
-            # and positions such as R.Field = X where ?(...) cannot stand.
+        elif access.postfix and (access.has_index or use.role is not AccessRole.VALUE):
+            # Keep a callable base for indexes and positions such as
+            # R.Field = X where ?(...) cannot stand.
             edits.append(_helper_root(access, _ROOT))
         else:
             edits.append(_inline_root(access))

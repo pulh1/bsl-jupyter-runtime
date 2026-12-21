@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from onec_runtime.bsl.compilation.cell.compiled_cell import (
@@ -96,6 +98,21 @@ def test_template_slots_are_original_template_ranges():
         assert result.template.text == src
 
 
+@pytest.mark.parametrize("path", [(), ["R", "F"], ("",), ("R", None, "F")])
+def test_call_path_requires_an_immutable_sequence_of_nonempty_names(path):
+    with pytest.raises(ValueError):
+        CallPlaceholder(path, SourceSpan(0, 3))
+
+
+@pytest.mark.parametrize("path", [("X", "F"), ("R", "Y"), ("R",)])
+def test_call_path_matches_the_original_spelling_at_both_ends(path):
+    template = body("R // comment\r\n . F();")
+    (slot,) = template.placeholders
+    assert slot.path == ("R", "F")
+    with pytest.raises(ValueError):
+        replace(template, placeholders=(replace(slot, path=path),))
+
+
 def test_lexical_receiver_never_becomes_call_placeholder():
     free = body("Y = R.Метод();")
     assert [p.path for p in free.placeholders] == [("R", "Метод")]
@@ -130,12 +147,12 @@ def test_frame_and_messages_and_no_body():
 
 
 def test_raise_grouped_frame_keeps_arguments_indices_and_tail_once():
-    source = "ВызватьИсключение ((КонтекстОтладки)).X[I()].M(F(A)) + G(B);"
+    source = "ВызватьИсключение ((КонтекстОтладки.X[I()].M(F(A)))) + G(B);"
     template = body(source)
     assert template.requires_debug_context
     assert template.potential_direct_write_roots == ()
     assert template.template.text == (
-        "ВызватьИсключение ((__Jupyter1C_КонтекстОтладки)).X[I()].M(F(A)) + G(B);"
+        "ВызватьИсключение ((__Jupyter1C_КонтекстОтладки.X[I()].M(F(A)))) + G(B);"
     )
     assert [
         p.path if isinstance(p, CallPlaceholder) else p.name
@@ -146,8 +163,8 @@ def test_raise_grouped_frame_keeps_arguments_indices_and_tail_once():
     mapping = template.template.source_map
     assert mapping.project(frame).hits == (expected,)
     assert mapping.candidates(SourceSpan(20, 35)) == (expected,)
-    field = SourceSpan(frame.end + 3, frame.end + 4)
-    assert mapping.project(field).hits == (CopyHit(field, SourceSpan(38, 39)),)
+    field = SourceSpan(frame.end + 1, frame.end + 2)
+    assert mapping.project(field).hits == (CopyHit(field, SourceSpan(36, 37)),)
 
 
 def test_loop_form_and_nested_controls_are_accepted_offline():
@@ -332,15 +349,14 @@ def test_template_binding_uses_slots_only_and_preserves_suffix_trivia():
         assert "PinnedR" not in _test_materialize(result, {}, {"r": "PinnedR"}).text
 
 
-@pytest.mark.parametrize(("head", "expected"), [("(H).G", "H"), ("H.G", ("H", "G"))])
-def test_handler_grouping_changes_only_the_receiver_placeholder(head, expected):
-    source = f"ДобавитьОбработчик F(R.A).Evt, {head}(T.B[I(U.C)]);"
+def test_handler_head_and_nested_reads_have_separate_placeholders():
+    source = "ДобавитьОбработчик F(R.A).Evt, H.G(T.B[I(U.C)]);"
     result = body(source)
     assert [
         p.path if isinstance(p, CallPlaceholder) else p.name for p in result.placeholders
-    ] == [("F",), "R", expected, "T", ("I",), "U"]
+    ] == [("F",), "R", ("H", "G"), "T", ("I",), "U"]
     span = result.placeholders[2].template_span
-    assert result.template.text[span.start : span.end] == ("H" if head == "(H).G" else "H.G")
+    assert result.template.text[span.start : span.end] == "H.G"
 
 
 def test_bare_handler_uses_pinned_method_even_with_same_named_field():

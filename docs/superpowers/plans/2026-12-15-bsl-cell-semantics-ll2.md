@@ -60,7 +60,7 @@ assert analysis.accesses[1][0].root_kind is AccessRootKind.LOCAL
 
 Файлы — `language/access.py`, `compilation/cell/semantics.py`, `compilation/cell/emission.py`, `test_bsl_static_semantics.py`, `test_bsl_body_template.py`, `test_bsl_worker_method_emission.py`.
 
-- [x] Проверить `R()[I()]=V(); X=R;` (чтение R остаётся FREE), `((R).First)[I()].Last`, вложенные аргументы обработчика и защищённый член с комментарием перед точкой. Проверить роли, корни, порядок, исходные диапазоны и отсутствие ложных объявлений.
+- [x] Проверить `R()[I()]=V(); X=R;` (чтение R остаётся FREE), `((R.First[I()].Last))`, вложенные аргументы обработчика и защищённый член с комментарием перед точкой. Проверить роли, корни, порядок, исходные диапазоны и отсутствие ложных объявлений.
 
 ```python
 _, analysis = analyze("R()[I()]=V(); X=R;")
@@ -71,8 +71,8 @@ assert target.access.has_index
 assert analysis.accesses[1][1].root_kind is AccessRootKind.FREE
 ```
 
-- [x] В `Access` разместить `root_span: SourceSpan`, `has_index: bool` и `direct_assignment: ast.SimpleStatement | None`, переиспользовать `direct_target`. В `AccessUse` сохранить роль, принадлежность, `CallHead`, внешний postfix и распознавание `Сообщить`. Удалить проксирующие свойства. Эмиттер читает синтаксические факты из `use.access`.
-- [x] Использовать общий способ чтения члена или индекса в `Access.from_node` и при проверке внешнего postfix. Сохранить исходные внешние маркеры и точку в диагностике. Сохранить итеративный обход и порядок ветвей в `emit_method`. Сравнить `(H).G(T.B[I(U.C)])` и `H.G(T.B[I(U.C)])` в обработчиках. Для первого случая нужен корень, для второго — получатель. Индекс внутри аргумента не становится индексом H.
+- [x] В `Access` разместить `root_span: SourceSpan`, `has_index: bool` и `direct_assignment: ast.SimpleStatement | None`, переиспользовать `direct_target`. В `AccessUse` сохранить роль, принадлежность, `CallHead` и распознавание `Сообщить`. Эмиттер читает синтаксические факты из `use.access`.
+- [x] После уточнения грамматики от 21 декабря отклонять `(H).G` на точке. В `H.G(T.B[I(U.C)])` индекс принадлежит обращению к T. В `?(Флаг, А, Б).F(R.Поле)[K.Поле].Событие` аргумент и индекс остаются самостоятельными чтениями. Сохранить итеративный обход и точку в диагностике защищённого поля.
 - [x] Выполнить `uv run python -m pytest tests/unit/test_bsl_static_semantics.py tests/unit/test_bsl_worker_method_emission.py tests/unit/test_bsl_body_template.py tests/unit/test_bsl_static_compiler.py -q`. Ожидается прохождение всех тестов.
 
 ## Приёмка

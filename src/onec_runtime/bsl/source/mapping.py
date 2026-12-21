@@ -26,11 +26,14 @@ def _require_span(span: SourceSpan) -> None:
 
 def _check_query(query: Query, length: int | None = None) -> None:
     """Allow an outward-facing boundary at either end, but reject empty spans."""
-    if isinstance(query, Boundary):
+    # Shifting preserves equality only for the concrete coordinate types.
+    if type(query) is Boundary:
         end = query.offset
-    else:
+    elif type(query) is SourceSpan:
         _require_span(query)
         end = query.end
+    else:
+        raise ValueError("expected a SourceSpan or Boundary")
     if length is not None and end > length:
         raise ValueError("query coordinate out of bounds")
 

@@ -17,8 +17,12 @@ COMBINED = WORKSPACE / "grammar" / "bsl-server-strict.grammar"
 FULL_ARTIFACT = (
     WORKSPACE / "src" / "onec_runtime" / "bsl" / "language" / "generated_semantic_parser.py"
 )
-COMBINED_ARTIFACT_SHA256 = "e1ee8ba8c8f669cf5cb8693d992fe760f8535bc5fcba86f900f7e907c5cdfcce"
+COMBINED_ARTIFACT_SHA256 = "222d9a775dd5f054b4f2316493a2b73d84c209dd4da9ce29794783729e2209c6"
 POSITIVE_FULL_AST_SOURCES = (
+    (
+        "grouped-new-and-ternary",
+        "Ст = (Новый Структура); Значение = ?(Флаг, Ст, Запас).Поле;",
+    ),
     (
         "basic-dependencies",
         "Перем Модульная Экспорт;\n"
@@ -51,6 +55,8 @@ POSITIVE_FULL_AST_SOURCES = (
     ),
 )
 NEGATIVE_FULL_AST_SOURCES = (
+    "Ст = Новый (Структура()).Поле;",
+    "Ст = (?(Флаг, А, Б)).Поле;",
     "Процедура P( КонецПроцедуры",
     "Процедура P()\nF(X;\nКонецПроцедуры",
     "Процедура P()\nX.;\nКонецПроцедуры",

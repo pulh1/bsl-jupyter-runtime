@@ -197,12 +197,11 @@
     @RaiseStatement -= ВЫЗВАТЬИСКЛЮЧЕНИЕ
     Parameters = <ПараметрыВызватьИсключение>?
 
-// Only a comma at this nesting level commits to the argument-list form.
-// Without it, preserve continuations such as (F(A,B)).X and (X) + Y.
+// A top-level comma commits to an argument list. A grouped expression
+// can continue with operators, as in (F(A,B)) + X, but not with a postfix.
 <ПараметрыВызватьИсключение> ::=
       @RaiseCallParameters -= '(' First = <Выражение>?
-        ( -= ')' Postfix += <ПостфиксДоступа>*
-          Tail = <ХвостВыраженияПослеПервичного>
+        ( -= ')' Tail = <ХвостВыраженияПослеПервичного>
         | (-= ',' Rest += <Аргумент>)+ -= ')'
         )
     | <ВыражениеБезНачальнойСкобки>
@@ -222,9 +221,8 @@
 <ПервичноеВыражениеБезНачальнойСкобки> ::=
       <Константа>
     | <ЦепочкаДоступа>
-    | @PostfixedPrimary Base = <Новый> Postfix += <ПостфиксДоступа>*
-    | @PostfixedPrimary Base = <ТернарныйОператор>
-        Postfix += <ПостфиксДоступа>*
+    | <Новый>
+    | <ТернарныйОператор>
 
 <ХвостВыраженияПослеПервичного> ::=
     @ExpressionTail
@@ -311,14 +309,13 @@
       @UnaryExpression Operators += ('+' | '-' | ЖДАТЬ)+ Value = <ПервичноеВыражение>
     | <ПервичноеВыражение>
 
+// Only a name/call chain or a ternary expression admits further access.
 <ПервичноеВыражение> ::=
       <Константа>
     | <ЦепочкаДоступа>
     | @ParenthesizedExpression -= '(' Value = <Выражение> -= ')'
-        Postfix += <ПостфиксДоступа>*
-    | @PostfixedPrimary Base = <Новый> Postfix += <ПостфиксДоступа>*
-    | @PostfixedPrimary Base = <ТернарныйОператор>
-        Postfix += <ПостфиксДоступа>*
+    | <Новый>
+    | <ТернарныйОператор>
 
 // Reference / member / call chains
 
@@ -358,6 +355,7 @@
 <ТернарныйОператор> ::=
     @TernaryExpression -= '?' -= '(' Condition = <Выражение> -= ','
     Then = <Выражение> -= ',' Else = <Выражение> -= ')'
+    Postfix += <ПостфиксДоступа>*
 
 // Constants
 

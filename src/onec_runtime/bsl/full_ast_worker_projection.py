@@ -83,14 +83,12 @@ _NODE_FIELD_SCHEMA: dict[str, tuple[tuple[str, int], ...]] = {
     "ReturnStatement": (("Value", _ONE), ("span", _IGNORED)),
     "RaiseStatement": (("Parameters", _ONE), ("span", _IGNORED)),
     "RaiseCallParameters": (
-        ("First", _ONE), ("Postfix", _MANY), ("Tail", _ONE),
-        ("Rest", _MANY), ("span", _IGNORED),
+        ("First", _ONE), ("Tail", _ONE), ("Rest", _MANY), ("span", _IGNORED),
     ),
     "ContinuedExpression": (
         ("PrefixOperators", _IGNORED), ("Primary", _ONE),
         ("Tail", _ONE), ("span", _IGNORED),
     ),
-    "PostfixedPrimary": (("Base", _ONE), ("Postfix", _MANY), ("span", _IGNORED)),
     "ExpressionTail": (
         ("MultiplicativeOperators", _IGNORED),
         ("MultiplicativeOperands", _MANY),
@@ -112,7 +110,7 @@ _NODE_FIELD_SCHEMA: dict[str, tuple[tuple[str, int], ...]] = {
         ("Left", _ONE), ("Operator", _IGNORED), ("Right", _ONE), ("span", _IGNORED),
     ),
     "UnaryExpression": (("Operators", _IGNORED), ("Value", _ONE), ("span", _IGNORED)),
-    "ParenthesizedExpression": (("Value", _ONE), ("Postfix", _MANY), ("span", _IGNORED)),
+    "ParenthesizedExpression": (("Value", _ONE), ("span", _IGNORED)),
     "AccessChain": (("Root", _ONE), ("Postfix", _MANY), ("span", _IGNORED)),
     "MemberAccess": (("Member", _ONE), ("span", _IGNORED)),
     "NameRef": (("Name", _IGNORED), ("span", _IGNORED)),
@@ -121,7 +119,10 @@ _NODE_FIELD_SCHEMA: dict[str, tuple[tuple[str, int], ...]] = {
     "CallArguments": (("Items", _MANY), ("span", _IGNORED)),
     "OmittedArgument": (("span", _IGNORED),),
     "NewExpression": (("Type", _IGNORED), ("Arguments", _ONE), ("span", _IGNORED)),
-    "TernaryExpression": (("Condition", _ONE), ("Then", _ONE), ("Else", _ONE), ("span", _IGNORED)),
+    "TernaryExpression": (
+        ("Condition", _ONE), ("Then", _ONE), ("Else", _ONE),
+        ("Postfix", _MANY), ("span", _IGNORED),
+    ),
     "ConstantLiteral": (("Value", _IGNORED), ("span", _IGNORED)),
     "RegionDirective": (("Name", _IGNORED), ("span", _IGNORED)),
     "EndRegionDirective": (("span", _IGNORED),),

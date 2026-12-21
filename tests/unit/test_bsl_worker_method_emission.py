@@ -182,14 +182,13 @@ def test_export_insertion_precedes_message_replacement_at_same_position():
 @pytest.mark.parametrize("operator", ["ДобавитьОбработчик", "УдалитьОбработчик"])
 def test_event_and_computed_handler_keep_distinct_lookup_contexts(operator):
     source = (
-        f"Процедура P() {operator} Новый Класс(R.Поле).Событие, (H); "
+        f"Процедура P() {operator} ?(1=1, П, 2).F(A.Поле)[B.Поле].Событие, (H); "
         f"{operator} F(R.Поле).Событие, R[I()].Принять; КонецПроцедуры"
     )
     artifact = method(source).executable
-    assert (
-        'Новый Класс(__Jupyter1C_ПолучитьКорень("R").Поле).Событие, (H);'
-        in artifact.text
-    )
+    assert 'F(?(__Jupyter1C_Переменные.Свойство("A")' in artifact.text
+    assert '[?(__Jupyter1C_Переменные.Свойство("B")' in artifact.text
+    assert '].Событие, (H);' in artifact.text
     assert 'F(?(__Jupyter1C_Переменные.Свойство("R")' in artifact.text
     assert 'Событие, __Jupyter1C_ПолучитьКорень("R")[I()].Принять;' in artifact.text
     PythonParserTarget.from_generated().parse_tokens_ast(
@@ -197,41 +196,35 @@ def test_event_and_computed_handler_keep_distinct_lookup_contexts(operator):
     )
 
 
-def test_grouped_worker_value_uses_root_helper_before_outer_postfix():
-    for suffix in ("[I()]", ".Поле", "[I()].Поле"):
-        source = "Функция P() Возврат ((R))" + suffix + "; КонецФункции"
-        artifact = method(source).executable
-        PythonParserTarget.from_generated().parse_tokens_ast(
-            tokenize(artifact.text), "Модуль"
-        )
-        assert '((__Jupyter1C_ПолучитьКорень("R")))' + suffix in artifact.text
-        generated = artifact.text.index(suffix)
-        origin = source.index(suffix)
-        query = SourceSpan(generated, generated + len(suffix))
-        assert artifact.source_map.project(query).hits == (
-            CopyHit(query, SourceSpan(origin, origin + len(suffix))),
-        )
+def test_grouped_field_keeps_access_on_inline_ternary_and_original_coordinates():
+    source = "Функция P() Возврат ((R.Поле)); КонецФункции"
+    artifact = method(source).executable
+    PythonParserTarget.from_generated().parse_tokens_ast(tokenize(artifact.text), "Модуль")
+    assert '((?(__Jupyter1C_Переменные.Свойство("R")' in artifact.text
+    assert '__Jupyter1C_ГлобальныйКонтекст("R")).Поле));' in artifact.text
+    generated = artifact.text.index(".Поле")
+    origin = source.index(".Поле")
+    query = SourceSpan(generated, generated + len(".Поле"))
+    assert artifact.source_map.project(query).hits == (
+        CopyHit(query, SourceSpan(origin, origin + len(".Поле"))),
+    )
 
 
-@pytest.mark.parametrize(
-    ("head", "helper"),
-    [("(H).G", "ПолучитьКорень"), ("H.G", "ПолучитьПолучатель")],
-)
-def test_handler_receiver_and_nested_index_use_separate_roots(head, helper):
+def test_handler_receiver_and_nested_index_use_separate_roots():
     source = (
         "X=1;\r\nПроцедура P() "
-        f"ДобавитьОбработчик F(R.A).Evt, {head}(T.B[I(U.C)]); КонецПроцедуры"
+        "ДобавитьОбработчик F(R.A).Evt, H.G(T.B[I(U.C)]); КонецПроцедуры"
     )
     artifact = method(source).executable
     PythonParserTarget.from_generated().parse_tokens_ast(tokenize(artifact.text), "Модуль")
-    replacement = f'__Jupyter1C_{helper}("H")'
+    replacement = '__Jupyter1C_ПолучитьПолучатель("H")'
     assert '__Jupyter1C_ПолучитьКорень("T").B[I(' in artifact.text
     assert 'Свойство("R")' in artifact.text and 'Свойство("U")' in artifact.text
     start = artifact.text.index(replacement)
     generated = SourceSpan(start, start + len(replacement))
     origin = SourceSpan(source.index("H"), source.index("H") + 1)
     assert artifact.source_map.project(generated).hits == (SyntheticHit(generated, origin),)
-    suffix = ").G(" if head == "(H).G" else ".G("
+    suffix = ".G("
     tail = SourceSpan(generated.end, generated.end + len(suffix))
     assert artifact.text[tail.start : tail.end] == suffix
     assert artifact.source_map.project(tail).hits == (
@@ -239,8 +232,8 @@ def test_handler_receiver_and_nested_index_use_separate_roots(head, helper):
     )
 
 
-def test_grouped_receiver_does_not_change_lookup_inside_call_arguments():
-    source = "Функция P() Возврат (F(R))[I()]; КонецФункции"
+def test_grouped_expression_does_not_change_lookup_inside_call_arguments():
+    source = "Функция P() Возврат (F(R)[I()]); КонецФункции"
     artifact = method(source).executable
     PythonParserTarget.from_generated().parse_tokens_ast(
         tokenize(artifact.text), "Модуль"
@@ -250,14 +243,14 @@ def test_grouped_receiver_does_not_change_lookup_inside_call_arguments():
     assert artifact.text.count("I()") == 1
 
 
-def test_raise_continuation_only_applies_to_grouped_receiver():
+def test_raise_keeps_index_inside_group_and_reads_tail_once():
     source = (
-        "Процедура P() ВызватьИсключение (R)[I()] + G(Y); "
-        "ВызватьИсключение (F(R))[I()] + G(Y); КонецПроцедуры"
+        "Процедура P() ВызватьИсключение (R[I()]) + G(Y); "
+        "ВызватьИсключение (F(R)[I()]) + G(Y); КонецПроцедуры"
     )
     artifact = method(source).executable
     assert (
-        'ВызватьИсключение (__Jupyter1C_ПолучитьКорень("R"))[I()] + G(' in artifact.text
+        'ВызватьИсключение (__Jupyter1C_ПолучитьКорень("R")[I()]) + G(' in artifact.text
     )
     assert (
         'ВызватьИсключение (F(?(__Jupyter1C_Переменные.Свойство("R")' in artifact.text
@@ -275,9 +268,8 @@ def test_overload_only_qualified_call():
         ("Возврат М[К].F();", "__Jupyter1C_ПолучитьКорень"),
         ("Возврат М.F();", "__Jupyter1C_ПолучитьПолучатель"),
         ("Возврат М.F()[I()];", "__Jupyter1C_ПолучитьПолучатель"),
-        ("Возврат (М.F())[I()];", "__Jupyter1C_ПолучитьПолучатель"),
-        ("Возврат (М).F();", "__Jupyter1C_ПолучитьКорень"),
-        ("Возврат (М.Поле).F();", "__Jupyter1C_ПолучитьКорень"),
+        ("Возврат (М.F()[I()]);", "__Jupyter1C_ПолучитьПолучатель"),
+        ("Возврат (М.Поле);", "__Jupyter1C_ГлобальныйКонтекст"),
     )
     for code, helper in cases:
         generated = method("Функция P() " + code + " КонецФункции").executable.text

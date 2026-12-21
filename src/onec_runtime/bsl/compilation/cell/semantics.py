@@ -9,12 +9,7 @@ from typing import TYPE_CHECKING, cast
 
 from onec_runtime.bsl.compilation.cell.compiled_cell import CompilationDiagnostic
 from onec_runtime.bsl.compilation.cell.syntax import ParsedCell, children, walk_nodes
-from onec_runtime.bsl.language.access import (
-    Access,
-    direct_target,
-    identifier,
-    postfix_value,
-)
+from onec_runtime.bsl.language.access import Access, direct_target, identifier
 from onec_runtime.bsl.source.coordinates import SourceSpan
 
 if TYPE_CHECKING:
@@ -22,7 +17,7 @@ if TYPE_CHECKING:
 
     from onec_runtime.bsl.compilation.cell.syntax import Expression, MethodDeclaration
     from onec_runtime.bsl.language import generated_semantic_parser as ast
-    from onec_runtime.bsl.language.access import Postfix, PostfixMarker
+    from onec_runtime.bsl.language.access import Postfix
 
     Argument = Expression | ast.OmittedArgument
 
@@ -88,37 +83,31 @@ class AccessUse:
     name and `role` describes how the enclosing statement uses the chain.
     `call_head` is present only when a name path reaches a call or handler.
 
-    `outer_postfix` holds steps applied outside grouping parentheses, from
-    inside out. In ((R.A)[I]).B, .A belongs to the access and [I], .B are
-    outer steps. I has a separate use with its own context.
+    Each argument and index expression has its own uses. In R.X[I].M()
+    the index belongs to the access on R and I is a separate value read.
     """
 
     access: Access
     root_kind: AccessRootKind
     role: AccessRole
     call_head: CallHead | None
-    outer_postfix: tuple[PostfixMarker, ...]
 
     @property
     def first_evaluated_postfix(self) -> Postfix | None:
-        """Find the first access on the root, including steps outside parentheses.
+        """Find the first evaluated step after the root.
 
-        In a handler designator, R.M names a method on R. Only R.X.M
-        reads a field X first, including when written as (R.X).M.
+        In a handler designator, R.M names a method on R. R.X.M reads
+        a field X first.
         """
         from onec_runtime.bsl.language import generated_semantic_parser as ast
 
-        if self.access.postfix:
-            first = self.access.postfix[0]
-        elif self.outer_postfix:
-            first = postfix_value(self.outer_postfix[0])
-        else:
+        if not self.access.postfix:
             return None
-
+        first = self.access.postfix[0]
         if (
             self.role is AccessRole.HANDLER
             and isinstance(first, ast.NameRef)
-            and len(self.access.postfix) + len(self.outer_postfix) == 1
+            and len(self.access.postfix) == 1
         ):
             return None
         return first
@@ -173,22 +162,24 @@ def _arguments(call: object) -> tuple[Argument, ...]:
     return cast("tuple[Argument, ...]", arguments.Items)
 
 
-def _access_nodes(
-    root: object,
-) -> Iterator[tuple[Access, AccessRole, tuple[PostfixMarker, ...]]]:
-    """Walk accesses with the role and outer steps inherited from their parent.
+def _access_nodes(root: object) -> Iterator[tuple[Access, AccessRole]]:
+    """Visit accesses in source order with the role of each whole expression.
 
-    Grouping carries this context to the grouped operand. Arguments and
-    indexes start fresh. In (R).M(X[I]), only R receives the outer .M(X[I]).
-    Push siblings in reverse order so the stack visits them left to right.
+    Grouping preserves the role of its operand. A computed event or handler
+    has independent value reads in its arguments, indexes and other operands.
     """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
-    stack: list[tuple[object, AccessRole, tuple[PostfixMarker, ...]]] = [
-        (root, AccessRole.VALUE, ())
-    ]
+    stack: list[tuple[object, AccessRole]] = [(root, AccessRole.VALUE)]
     while stack:
-        node, role, outer_postfix = stack.pop()
+        node, role = stack.pop()
+        if isinstance(node, (ast.AddHandlerStatement, ast.RemoveHandlerStatement)):
+            stack.append((node.Handler, AccessRole.HANDLER))
+            stack.append((node.Event, AccessRole.EVENT))
+            continue
+        if isinstance(node, ast.ParenthesizedExpression):
+            stack.append((node.Value, role))
+            continue
         if isinstance(node, (ast.SimpleStatement, ast.AccessChain)):
             access = Access.from_node(node)
             if isinstance(node, ast.SimpleStatement):
@@ -197,35 +188,10 @@ def _access_nodes(
                     if access.assignment is not None
                     else AccessRole.STATEMENT
                 )
-            yield access, role, outer_postfix
-            # AccessStep and MemberAccess are parts of this same access.
-            # Only actual arguments, indexes and the RHS contain nested reads.
-            stack.extend(
-                (c, AccessRole.VALUE, ()) for c in reversed(tuple(children(node)))
-            )
-            continue
-        if isinstance(node, (ast.AddHandlerStatement, ast.RemoveHandlerStatement)):
-            stack.append((node.Handler, AccessRole.HANDLER, ()))
-            stack.append((node.Event, AccessRole.EVENT, ()))
-            continue
-        if isinstance(node, ast.RaiseCallParameters) and node.Postfix:
-            # Only the grouped operand receives the postfix. Indexes, arguments
-            # and the expression tail remain independent reads.
-            postfix = cast("tuple[PostfixMarker, ...]", node.Postfix)
-            stack.append((node.Tail, AccessRole.VALUE, ()))
-            stack.extend((p, AccessRole.VALUE, ()) for p in reversed(postfix))
-            if node.First is not None:
-                stack.append((node.First, AccessRole.VALUE, postfix))
-            continue
-        if isinstance(node, ast.ParenthesizedExpression):
-            postfix = cast("tuple[PostfixMarker, ...]", node.Postfix)
-            stack.extend((p, AccessRole.VALUE, ()) for p in reversed(postfix))
-            stack.append((node.Value, role, postfix + outer_postfix))
-            continue
-        # A computed handler contributes values. Preserve the existing event
-        # context across composite expressions until an access consumes it.
-        nested_role = AccessRole.EVENT if role is AccessRole.EVENT else AccessRole.VALUE
-        stack.extend((c, nested_role, ()) for c in reversed(tuple(children(node))))
+            yield access, role
+
+        # Reverse the push order so the leftmost operand is visited first.
+        stack.extend((child, AccessRole.VALUE) for child in reversed(tuple(children(node))))
 
 
 def _call_head(access: Access, *, designator: bool) -> CallHead | None:
@@ -278,10 +244,8 @@ def _resolve_accesses(
     root: object, scope: set[str], *, in_method: bool
 ) -> Iterator[AccessUse]:
     """Combine access shape and lexical ownership without consulting live names."""
-    for access, role, outer_postfix in _access_nodes(root):
-        head = _call_head(
-            access, designator=role is AccessRole.HANDLER and not outer_postfix
-        )
+    for access, role in _access_nodes(root):
+        head = _call_head(access, designator=role is AccessRole.HANDLER)
         yield AccessUse(
             access=access,
             root_kind=_root_kind(
@@ -289,7 +253,6 @@ def _resolve_accesses(
             ),
             role=role,
             call_head=head,
-            outer_postfix=outer_postfix,
         )
 
 

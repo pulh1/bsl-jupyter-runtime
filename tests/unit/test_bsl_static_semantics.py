@@ -110,7 +110,7 @@ def test_index_write_after_call_does_not_declare_its_callee():
 
 
 def test_handler_postfix_and_nested_reads_keep_separate_roles():
-    _, analysis = analyze("ДобавитьОбработчик F(R.A).Evt, (H).G(T.B[I(U.C)]);")
+    _, analysis = analyze("ДобавитьОбработчик F(R.A).Evt, H.G(T.B[I(U.C)]);")
     assert [
         (use.access.root_name, use.role, use.access.has_index)
         for use in analysis.accesses[0]
@@ -122,6 +122,16 @@ def test_handler_postfix_and_nested_reads_keep_separate_roles():
         ("I", AccessRole.VALUE, False),
         ("U", AccessRole.VALUE, False),
     ]
+
+
+def test_ternary_event_call_arguments_and_indices_are_values():
+    _, analysis = analyze(
+        "ДобавитьОбработчик ?(Флаг, A, B).F(R.Поле)[K.Поле].Событие, H;"
+    )
+    roles = {use.access.root_name: use.role for use in analysis.accesses[0]}
+    assert roles["R"] is AccessRole.VALUE
+    assert roles["K"] is AccessRole.VALUE
+    assert roles["H"] is AccessRole.HANDLER
 
 
 def test_frame_roles_and_candidates():
@@ -191,11 +201,11 @@ def test_method_execute_operand_still_checks_free_debug_context():
     [
         ("(А,Б)", ["А", "Б"]),
         ("(,А,,Б,)", ["А", "Б"]),
-        ("(А).Поле", ["А"]),
-        ("(А)[Индекс]", ["А", "Индекс"]),
+        ("(А.Поле)", ["А"]),
+        ("(А[Индекс])", ["А", "Индекс"]),
         ("(А) + Б", ["А", "Б"]),
-        ("(Ф(А,Б)).Поле + В", ["Ф", "А", "Б", "В"]),
-        ("().Поле", []),
+        ("(Ф(А,Б).Поле) + В", ["Ф", "А", "Б", "В"]),
+        ("()", []),
     ],
 )
 def test_raise_reads_arguments_and_continuation_in_source_order(arguments, reads, in_method):
@@ -245,12 +255,12 @@ def test_handler_name_resolves_to_method_despite_notebook_variable(statement):
 @pytest.mark.parametrize(
     ("source", "scope"),
     [
-        ("X=((R).First)[I()].Last;", AccessRootKind.FREE),
+        ("X=((R.First[I()].Last));", AccessRootKind.FREE),
         (
-            "Процедура P(R) X=((R).First)[I()].Last; КонецПроцедуры",
+            "Процедура P(R) X=((R.First[I()].Last)); КонецПроцедуры",
             AccessRootKind.LOCAL,
         ),
-        ("X=((R).First)[I()].Last; R=1;", AccessRootKind.NOTEBOOK),
+        ("X=((R.First[I()].Last)); R=1;", AccessRootKind.NOTEBOOK),
     ],
 )
 def test_grouped_access_keeps_members_with_lexically_resolved_root(source, scope):
@@ -259,26 +269,21 @@ def test_grouped_access_keeps_members_with_lexically_resolved_root(source, scope
     (root,) = (use for use in uses if use.access.root_name == "R")
     assert (root.root_kind, root.role) == (scope, AccessRole.VALUE)
     assert source[root.access.root_span.start : root.access.root_span.end] == "R"
-    assert root.access.postfix == ()
-    assert not root.access.has_index
+    assert root.access.has_index
     assert root.call_head is None
-    assert [source[p.span.start : p.span.end] for p in root.outer_postfix] == [
-        ".First",
-        "[I()]",
-        ".Last",
-    ]
+    span = root.access.span
+    assert source[span.start : span.end] == "R.First[I()].Last"
     (index,) = (use for use in uses if use.access.root_name == "I")
     assert (index.root_kind, index.role) == (
         AccessRootKind.METHOD_NAME,
         AccessRole.VALUE,
     )
-    assert index.outer_postfix == ()
     assert source[index.access.root_span.start : index.access.root_span.end] == "I"
 
 
 def test_grouped_local_value_does_not_require_debug_context():
     _, analysis = analyze(
-        "Функция F(КонтекстОтладки) Возврат ((КонтекстОтладки)).X; КонецФункции"
+        "Функция F(КонтекстОтладки) Возврат ((КонтекстОтладки.X)); КонецФункции"
     )
     assert not isinstance(analysis, CompilationDiagnostic)
     assert not analysis.requires_debug_context
@@ -300,9 +305,8 @@ def test_frame_literal_grouping_and_omitted_output():
         assert not isinstance(result, CompilationDiagnostic)
 
 
-@pytest.mark.parametrize("receiver", ["e1cRuntimeКонтекст", "(e1cRuntimeКонтекст)"])
-def test_protected_member_diagnostic_includes_dot_after_comment(receiver):
-    source = f"Х={receiver} // комментарий\r\n . КонтекстОтладки.X;"
+def test_protected_member_diagnostic_includes_dot_after_comment():
+    source = "Х=(e1cRuntimeКонтекст // комментарий\r\n . КонтекстОтладки.X);"
     _, error = analyze(source)
     assert error.code == "protected_debug_context"
     assert error.span == SourceSpan(source.index("."), source.index(".X"))
@@ -316,8 +320,8 @@ def test_protected_member_diagnostic_includes_dot_after_comment(receiver):
         ('.Свойство("КонтекстОтладки", X)', SourceSpan(38, 69)),
     ],
 )
-def test_raise_continuation_checks_protected_receiver(postfix, span):
-    _, error = analyze(f"ВызватьИсключение (e1cRuntimeКонтекст){postfix};")
+def test_raise_operand_checks_protected_receiver(postfix, span):
+    _, error = analyze(f"ВызватьИсключение ((e1cRuntimeКонтекст{postfix}));")
     assert isinstance(error, CompilationDiagnostic)
     assert error.code == "protected_debug_context"
     assert error.span == span
@@ -384,8 +388,8 @@ def test_duplicate_method_never_changes_scope_of_first_declaration(
         ("A.B().C()", ("A", "B"), "A.B"),
         ("A[0].B()", None, None),
         ("A.B", None, None),
-        ("(A).B()", None, None),
-        ("(A.B()).C()", ("A", "B"), "A.B"),
+        ("(A.B)", None, None),
+        ("(A.B().C())", ("A", "B"), "A.B"),
         ("A //a\r. A //b\n (A)", ("A", "A"), "A //a\r. A"),
     ],
 )

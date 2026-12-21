@@ -99,7 +99,7 @@ def test_neutral_full_ast_module_api_preserves_extracted_model() -> None:
 def test_raise_reads_in_worker_include_arguments_index_and_expression_tail() -> None:
     source = (
         "Процедура P() ВызватьИсключение(A,,B); "
-        "ВызватьИсключение(,C); ВызватьИсключение(D)[I] + X; КонецПроцедуры"
+        "ВызватьИсключение(,C); ВызватьИсключение(D[I]) + X; КонецПроцедуры"
     )
     method, = parse_full_ast_module(source).methods
     assert method.bare_names == tuple(

@@ -191,6 +191,21 @@ def test_copies_preserve_shape_and_derivations_require_origin_spans():
     assert SyntheticHit(side, None).anchor is None
 
 
+def test_boundary_subclasses_cannot_lose_their_identity_across_copies():
+    class Point(Boundary):
+        pass
+
+    span = SourceSpan(0, 1)
+    mapping = SourceMap(1, 1, (Copy(span, span),))
+    point = Point(0, "right")
+    with pytest.raises(ValueError):
+        Synthetic(span, point)
+    with pytest.raises(ValueError):
+        mapping.project(point)
+    with pytest.raises(ValueError):
+        mapping.candidates(point)
+
+
 def test_map_checks_lengths_coverage_and_input_coordinates():
     a, b = SourceSpan(0, 1), SourceSpan(1, 2)
     first, second = Copy(a, a), Copy(b, b)

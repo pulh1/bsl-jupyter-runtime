@@ -32,14 +32,8 @@ def ref(text, unit="book/cell", revision=0):
     ("handler", "code", "offending"),
     [
         ("КонтекстОтладки.Принять", "capture_root_shape", "КонтекстОтладки"),
-        ("(КонтекстОтладки).Принять", "capture_root_shape", "КонтекстОтладки"),
         (
             "e1cRuntimeКонтекст.КонтекстОтладки.Принять",
-            "protected_debug_context",
-            ".КонтекстОтладки",
-        ),
-        (
-            "(e1cRuntimeКонтекст.КонтекстОтладки).Принять",
             "protected_debug_context",
             ".КонтекстОтладки",
         ),
@@ -66,10 +60,21 @@ def test_handler_receiver_enforces_frame_access_rules(statement, handler, code, 
 
 @pytest.mark.parametrize("statement", ["ДобавитьОбработчик", "УдалитьОбработчик"])
 @pytest.mark.parametrize(
-    "receiver", ["КонтекстОтладки.Объект", "(КонтекстОтладки.Объект)"]
+    "receiver",
+    ["КонтекстОтладки", "КонтекстОтладки.Объект", "e1cRuntimeКонтекст.КонтекстОтладки"],
 )
-def test_handler_can_use_an_explicit_frame_field(statement, receiver):
-    text = f"{statement} X.E, {receiver}.Принять;"
+def test_grouped_handler_receiver_is_rejected_before_frame_checks(statement, receiver):
+    text = f"{statement} X.E, ({receiver}).Принять;"
+    error = BslCompiler().compile(text, ref(text))
+    assert isinstance(error, CompilationDiagnostic)
+    assert error.code == "unexpected_token"
+    dot = text.index(".Принять")
+    assert error.span == SourceSpan(dot, dot)
+
+
+@pytest.mark.parametrize("statement", ["ДобавитьОбработчик", "УдалитьОбработчик"])
+def test_handler_can_use_an_explicit_frame_field(statement):
+    text = f"{statement} X.E, КонтекстОтладки.Объект.Принять;"
     cell = BslCompiler().compile(text, ref(text))
     assert isinstance(cell, CompiledCell)
     assert cell.body.requires_debug_context

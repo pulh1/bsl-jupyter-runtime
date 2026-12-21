@@ -21,7 +21,8 @@ if TYPE_CHECKING:
         | ast.ConstantLiteral
         | ast.AccessChain
         | ast.ParenthesizedExpression
-        | ast.PostfixedPrimary
+        | ast.NewExpression
+        | ast.TernaryExpression
     )
     MethodDeclaration = ast.ProcedureDeclaration | ast.FunctionDeclaration
 
