@@ -21,9 +21,7 @@ from uuid import UUID, uuid4
 from onec_runtime.bsl.full_ast_worker_projection import (
     full_ast_parser_identity, parse_full_ast_module,
 )
-from onec_runtime.bsl.language.module_syntax import (
-    MethodSyntaxInfo, ModuleIdentity, ModuleSyntaxIndex, ModuleSyntaxRegistry,
-)
+from onec_runtime.bsl.language.module_syntax import MethodSyntaxInfo, ModuleIdentity, ModuleSyntaxIndex
 from onec_runtime.bsl.worker_projection_model import ParsedModuleModel
 from onec_runtime.capture_evaluation import (
     CaptureEvaluationOutcome, CapturePhase, CaptureStatus,
@@ -183,8 +181,8 @@ class ResolvedFrameSource:
 class ConfigurationFrameResolver:
     """Batch source mapping with opaque, binding-specific syntax namespaces.
 
-    Retain this resolver with its registry for the session lifetime. Worker
-    owners can compose it with their strict generation-aware source resolver.
+    The resolver assigns a stable namespace to each source binding. Worker
+    owners can compose it with their generation-aware source resolver.
     """
 
     def __init__(self, catalog: CaptureSourceCatalog) -> None:
@@ -387,7 +385,7 @@ class LocalStackAdapter:
         self, backend: StackInventoryBackend, fence: object, *,
         resolve_sources: Callable[[tuple[StackFrame, ...]], tuple[ResolvedFrameSource | None, ...]],
         is_runtime_frame: Callable[[StackFrame], bool],
-        registry: ModuleSyntaxRegistry, command_timeout_s: float,
+        command_timeout_s: float,
         max_source_bytes: int = 2_000_000,
         parse_module: Callable[[str], ParsedModuleModel] = parse_full_ast_module,
         clock: Callable[[], float] = monotonic,
@@ -400,7 +398,7 @@ class LocalStackAdapter:
         self._backend, self._fence = backend, fence
         self._resolve_sources, self._is_runtime = resolve_sources, is_runtime_frame
         self._bind_frame = bind_frame
-        self._enricher = _MethodEnricher(registry, command_timeout_s, max_source_bytes, parse_module, clock)
+        self._enricher = _MethodEnricher(command_timeout_s, max_source_bytes, parse_module, clock)
 
     @property
     def stack(self) -> StackDescriptor:
@@ -521,18 +519,18 @@ class LocalStackAdapter:
 
 
 class _MethodEnricher:
-    """Soft deadline: synchronous reads/parses finish, then their budget is checked.
+    """Resolve signatures on demand for a saved frame or page.
 
-    No parser preemption is claimed. Completed facts may enter the registry even
-    if their frame receives timeout; another local request can reuse those facts.
+    Frames from the same module version share one parse within a request.
+    Only the selected method facts survive in the returned frames. The
+    deadline is checked after synchronous reads and parses finish.
     """
 
     def __init__(
-        self, registry: ModuleSyntaxRegistry, command_timeout_s: float,
+        self, command_timeout_s: float,
         max_source_bytes: int, parse_module: Callable[[str], ParsedModuleModel],
         clock: Callable[[], float],
     ) -> None:
-        self._registry = registry
         self._timeout = command_timeout_s
         self._max_bytes = max_source_bytes
         self._parse = parse_module
@@ -546,45 +544,39 @@ class _MethodEnricher:
         if not isfinite(budget) or budget < 0:
             raise ValueError("work budget must be finite and nonnegative")
         deadline = self._clock() + min(budget, self._timeout)
-        cache = {}
-        result = []
-        for frame in frames:
+        result = list(frames)
+        groups: dict[tuple[ModuleIdentity, SourceVersionRef], list[tuple[int, DebugFrame]]] = {}
+        for position, frame in enumerate(frames):
             if isinstance(frame, RuntimeFrameMarker) or frame.method_status == "resolved":
-                result.append(frame)
                 continue
             source = frame._resolved
             if source is None:
-                result.append(replace(frame, detail="method", method_status="unavailable"))
+                result[position] = replace(frame, detail="method", method_status="unavailable")
                 continue
-            key = (source.identity, source.version)
-            if key not in cache:
-                cache[key] = self._index(source, deadline)
-            index, status, reason = cache[key]
-            method = (index.method_at_line(frame.line)
-                      if index is not None and status == "resolved" and frame.line is not None else None)
-            if status == "resolved" and method is None:
-                status, reason = "unavailable", "method_unavailable"
-            result.append(replace(
-                frame, detail="method", method=method, method_status=status, method_reason=reason,
-                source_sha256=index.source_sha256 if index else frame.source_sha256,
-            ))
+            groups.setdefault((source.identity, source.version), []).append((position, frame))
+
+        for (_, version), group in groups.items():
+            index, status, reason = self._index(version, deadline)
+            for position, frame in group:
+                method = None
+                if index is not None and status == "resolved" and frame.line is not None:
+                    method = index.method_at_line(frame.line)
+                missing = status == "resolved" and method is None
+                result[position] = replace(
+                    frame, detail="method", method=method,
+                    method_status="unavailable" if missing else status,
+                    method_reason="method_unavailable" if missing else reason,
+                    source_sha256=index.source_sha256 if index else frame.source_sha256,
+                )
         return tuple(result)
 
     def _index(
-        self, source: ResolvedFrameSource, deadline: float,
+        self, version: SourceVersionRef, deadline: float,
     ) -> tuple[ModuleSyntaxIndex | None, str, str | None]:
         if self._clock() >= deadline:
             return None, "timeout", None
-        version = source.version
-        parser_identity = full_ast_parser_identity()
-        digest = version.source_sha256
-        index = self._registry.get(source.identity, digest, parser_identity) if digest else None
-        if index is not None:
-            return index, "resolved", None
         if version.size is not None and version.size > self._max_bytes:
             return None, "unavailable", "source_too_large"
-        if self._clock() >= deadline:
-            return None, "timeout", None
         try:
             text = version.read_text()
         except CaptureSourceChangedError:
@@ -601,9 +593,7 @@ class _MethodEnricher:
         if len(content) > self._max_bytes:
             return None, "unavailable", "source_too_large"
         digest = sha256(content).hexdigest()
-        index = self._registry.get(source.identity, digest, parser_identity)
-        if index is not None:
-            return index, "resolved", None
+        parser_identity = full_ast_parser_identity()
         if self._clock() >= deadline:
             return None, "timeout", None
         try:
@@ -615,7 +605,6 @@ class _MethodEnricher:
         expired = self._clock() >= deadline
         if index is None or index.source_sha256 != digest or index.parser_identity != parser_identity:
             return None, "unavailable", "syntax_version_unavailable"
-        self._registry.publish(source.identity, index)
         return index, "timeout" if expired else "resolved", None
 
 

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections import OrderedDict
 from dataclasses import dataclass
 import re
-from threading import Lock
 from typing import Literal
 
 from onec_runtime.bsl.source.coordinates import SourceSpan
@@ -71,6 +69,8 @@ class MethodSyntaxInfo:
 
 @dataclass(frozen=True, slots=True)
 class ModuleSyntaxIndex:
+    """Method signatures and line ranges for one exact text and parser build."""
+
     source_sha256: str
     parser_identity: tuple[str, str]
     methods: tuple[MethodSyntaxInfo, ...]
@@ -115,48 +115,4 @@ class ModuleSyntaxIndex:
         return None
 
 
-class ModuleSyntaxRegistry:
-    """Versioned facts, independent of which source generation is active.
-
-    Publishing permits capture to reuse a candidate parse. It does not activate
-    that source; RuntimeApi binds versions to confirmed Worker generations.
-    Entries are never retargeted and are retained in a finite least-recently-used
-    window. Saved source versions can be parsed again after eviction.
-    """
-
-    def __init__(self, *, capacity: int = 256) -> None:
-        if type(capacity) is not int or capacity < 1:
-            raise ValueError("syntax registry capacity must be a positive integer")
-        self._capacity = capacity
-        self._entries: OrderedDict[
-            tuple[ModuleIdentity, str, tuple[str, str]], ModuleSyntaxIndex
-        ] = OrderedDict()
-        self._lock = Lock()
-
-    def get(
-        self, module: ModuleIdentity, source_sha256: str, parser_identity: tuple[str, str],
-    ) -> ModuleSyntaxIndex | None:
-        key = (module, source_sha256, parser_identity)
-        with self._lock:
-            index = self._entries.get(key)
-            if index is not None:
-                self._entries.move_to_end(key)
-            return index
-
-    def publish(self, module: ModuleIdentity, index: ModuleSyntaxIndex) -> None:
-        if type(module) is not ModuleIdentity or type(index) is not ModuleSyntaxIndex:
-            raise TypeError("publication requires ModuleIdentity and ModuleSyntaxIndex")
-        key = (module, index.source_sha256, index.parser_identity)
-        with self._lock:
-            current = self._entries.get(key)
-            if current is not None and current != index:
-                raise ValueError("conflicting syntax facts for an existing source version")
-            if current is not None:
-                self._entries.move_to_end(key)
-                return
-            self._entries[key] = index
-            if len(self._entries) > self._capacity:
-                self._entries.popitem(last=False)
-
-
-__all__ = ["MethodSyntaxInfo", "ModuleIdentity", "ModuleSyntaxIndex", "ModuleSyntaxRegistry"]
+__all__ = ["MethodSyntaxInfo", "ModuleIdentity", "ModuleSyntaxIndex"]

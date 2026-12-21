@@ -4,7 +4,6 @@ from uuid import UUID
 
 import pytest
 
-from onec_runtime.bsl.language.module_syntax import ModuleSyntaxRegistry
 from onec_runtime.capture_inspection import LocalStackAdapter, RuntimeFrameMarker
 from onec_runtime.errors import CaptureSourceUnavailableError, ProtocolError, StaleCaptureError
 from onec_runtime.execution.capture.scope import CaptureScope
@@ -53,7 +52,6 @@ def test_saved_scope_stack_keeps_physical_levels_and_masks_kernel_frame() -> Non
         fence,
         resolve_sources=lambda frames: (None,) * len(frames),
         is_runtime_frame=backend.is_runtime_frame,
-        registry=ModuleSyntaxRegistry(),
         command_timeout_s=1,
     ).stack
 

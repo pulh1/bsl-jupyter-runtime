@@ -12,7 +12,6 @@ from contextlib import AbstractContextManager, nullcontext
 from math import isfinite
 from typing import Callable, Protocol
 
-from onec_runtime.bsl.language.module_syntax import ModuleSyntaxRegistry
 from onec_runtime.capture_inspection import (
     DebugFrame, LocalStackAdapter, ResolvedFrameSource, StackDescriptor,
 )
@@ -77,7 +76,6 @@ class CaptureTicketDataPlane:
         resolve_sources: Callable[
             [tuple[StackFrame, ...]], tuple[ResolvedFrameSource | None, ...]
         ] | None = None,
-        module_registry: ModuleSyntaxRegistry | None = None,
         source_timeout_s: float = 30.0,
         before_materialization: Callable[[], None] | None = None,
         bind_frame: Callable[[DebugFrame], DebugFrame] | None = None,
@@ -104,7 +102,6 @@ class CaptureTicketDataPlane:
         self._fence = scope.identity
         self._wait_handoff = wait_handoff
         self._resolve_sources = resolve_sources
-        self._module_registry = module_registry or ModuleSyntaxRegistry()
         self._before_materialization = before_materialization
         self._bind_frame = bind_frame
         self._source_timeout_s = float(source_timeout_s)
@@ -126,7 +123,6 @@ class CaptureTicketDataPlane:
                 self._fence,
                 resolve_sources=self._resolve_saved_sources,
                 is_runtime_frame=backend.is_runtime_frame,
-                registry=self._module_registry,
                 command_timeout_s=self._source_timeout_s,
                 bind_frame=self._bind_frame,
             )

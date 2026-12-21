@@ -100,13 +100,28 @@ class AccessUse:
     outer_postfix: tuple[PostfixMarker, ...]
 
     @property
-    def first_postfix(self) -> Postfix | None:
-        """Find the first step after the root, treating (R).X like R.X."""
+    def first_evaluated_postfix(self) -> Postfix | None:
+        """Find the first access on the root, including steps outside parentheses.
+
+        In a handler designator, R.M names a method on R. Only R.X.M
+        reads a field X first, including when written as (R.X).M.
+        """
+        from onec_runtime.bsl.language import generated_semantic_parser as ast
+
         if self.access.postfix:
-            return self.access.postfix[0]
-        if self.outer_postfix:
-            return postfix_value(self.outer_postfix[0])
-        return None
+            first = self.access.postfix[0]
+        elif self.outer_postfix:
+            first = postfix_value(self.outer_postfix[0])
+        else:
+            return None
+
+        if (
+            self.role is AccessRole.HANDLER
+            and isinstance(first, ast.NameRef)
+            and len(self.access.postfix) + len(self.outer_postfix) == 1
+        ):
+            return None
+        return first
 
     @property
     def is_message_call(self) -> bool:
@@ -330,7 +345,7 @@ def _check_access(
     """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
-    first = use.first_postfix
+    first = use.first_evaluated_postfix
     requires_frame = False
     if use.root_kind is AccessRootKind.FRAME:
         if in_method:

@@ -63,7 +63,7 @@ Run these from the repository root. Start with the affected group.
 - Dependencies and clean imports — `uv run python -m pytest tests/unit/test_bsl_architecture.py tests/unit/test_bsl_runtime_import_closure.py -q`
 - Coordinates and maps — `uv run python -m pytest tests/unit/test_bsl_source_coordinates.py -q`
 - Cell compiler — `uv run python -m pytest tests/unit/test_bsl_static_syntax.py tests/unit/test_bsl_static_semantics.py tests/unit/test_bsl_body_template.py tests/unit/test_bsl_worker_method_emission.py tests/unit/test_bsl_static_compiler.py -q`
-- Language and packaging — `uv run python -m pytest tests/unit/test_bsl_combined_grammar.py tests/unit/test_bsl_parser_regressions.py tests/unit/test_bsl_generated_packaging.py tests/unit/test_module_syntax_registry.py -q`
+- Language and packaging — `uv run python -m pytest tests/unit/test_bsl_combined_grammar.py tests/unit/test_bsl_parser_regressions.py tests/unit/test_bsl_generated_packaging.py tests/unit/test_module_syntax.py -q`
 
 Regenerate the parser only with `uv run python tools/generate_bsl_semantic_parser.py --write`.
 Verify it with `uv run python tools/generate_bsl_semantic_parser.py --check`.

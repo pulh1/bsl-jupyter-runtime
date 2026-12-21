@@ -3,12 +3,12 @@ import json
 from tools import capture_source_inspection_benchmark as benchmark
 
 
-def test_large_designer_and_edt_trees_use_batched_resolution_and_parse_cache(
+def test_large_designer_and_edt_trees_resolve_in_batches_and_parse_only_on_demand(
     tmp_path,
 ) -> None:
     result = benchmark.run_benchmark(tmp_path)
 
-    assert result["schema"] == "onec-capture-source-inspection-benchmark-v1"
+    assert result["schema"] == "onec-capture-source-inspection-benchmark-v2"
     assert result["frame_count"] == 18
     assert [case["case"] for case in result["cases"]] == [
         "designer",
@@ -23,21 +23,12 @@ def test_large_designer_and_edt_trees_use_batched_resolution_and_parse_cache(
             "metadata_reads": 19,
             "source_reads": 0,
             "parses": 0,
-            "cache_hits": 0,
         }
-        assert case["first_enrichment"] == {
+        assert case["enrichment"] == {
             "directory_scans": 0,
             "metadata_reads": 0,
             "source_reads": 18,
             "parses": 18,
-            "cache_hits": 0,
-        }
-        assert case["cached_enrichment"] == {
-            "directory_scans": 0,
-            "metadata_reads": 0,
-            "source_reads": 18,
-            "parses": 0,
-            "cache_hits": 18,
         }
 
 

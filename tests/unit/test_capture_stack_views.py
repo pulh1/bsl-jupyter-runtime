@@ -1,14 +1,13 @@
 import sys
 from dataclasses import FrozenInstanceError, replace
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 
-from onec_runtime.bsl.full_ast_worker_projection import (
-    full_ast_parser_identity, parse_full_ast_module,
-)
-from onec_runtime.bsl.language.module_syntax import ModuleIdentity, ModuleSyntaxRegistry
+from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
+from onec_runtime.bsl.language.module_syntax import ModuleIdentity
 from onec_runtime.capture_source import SourceVersionRef
 from onec_runtime.errors import (
     ProtocolError,
@@ -45,7 +44,7 @@ class Backend:
         return self.frames
 
 
-def setup_stack(*, sources=None, runtime=(), registry=None, parser=None, clock=None,
+def setup_stack(*, sources=None, runtime=(), parser=None, clock=None,
                 command_timeout_s=5, max_source_bytes=1024):
     module = api()
     backend = Backend()
@@ -66,7 +65,6 @@ def setup_stack(*, sources=None, runtime=(), registry=None, parser=None, clock=N
     adapter = module.LocalStackAdapter(
         backend, backend.fence, resolve_sources=resolve,
         is_runtime_frame=lambda frame: frame.level in runtime,
-        registry=registry or ModuleSyntaxRegistry(),
         command_timeout_s=command_timeout_s, max_source_bytes=max_source_bytes,
         **kwargs,
     )
@@ -296,14 +294,16 @@ def test_nonempty_unit_step_slices_advance_visible_cursor_then_end(step):
     assert last.next_cursor is None and last.total == 2
 
 
-def test_enrichment_parses_one_missing_exact_version_without_rereading_saved_frames():
+def test_enrichment_groups_frames_by_version_only_within_one_request():
     calls = []
+
     def parse(text):
         calls.append(text)
         return parse_full_ast_module(text)
-    registry = ModuleSyntaxRegistry()
-    adapter, backend, resolutions = setup_stack(parser=parse, registry=registry)
+
+    adapter, backend, resolutions = setup_stack(parser=parse)
     page = adapter.stack[:4]
+    assert calls == []
     backend.fence = object()  # Local enrichment remains available after the stop ends.
     detailed = page.with_methods()
     assert calls == [SOURCE]
@@ -312,64 +312,54 @@ def test_enrichment_parses_one_missing_exact_version_without_rereading_saved_fra
     assert all(frame.method.parameters == ("Arg",) for frame in detailed.frames)
     assert detailed.detail == "method" and page.detail == "line"
     assert page.frames[0].method is None
-    assert detailed.frames[0].source_sha256 == parse_full_ast_module(SOURCE).source_sha256
-    assert registry.get(IDENTITY, detailed.frames[0].source_sha256, full_ast_parser_identity()) is not None
-    assert page.frames[0].with_method().method.name == "RunFixture"
+    assert detailed.frames[0].source_sha256 == sha256(SOURCE.encode()).hexdigest()
+    assert detailed.with_methods().frames == detailed.frames
     assert calls == [SOURCE]
+    assert page.frames[0].with_method().method.name == "RunFixture"
+    assert calls == [SOURCE, SOURCE]
+    assert len(backend.calls) == 1 and len(resolutions) == 1
     assert backend.phase == "CAPTURE"
 
 
-def test_evicted_saved_page_reparses_exact_source_without_fast_work(monkeypatch):
-    registry = ModuleSyntaxRegistry(capacity=1)
-    original_index = parse_full_ast_module(SOURCE).syntax_index
-    registry.publish(IDENTITY, original_index)
-    parse_calls = []
-    source_reads = []
-    original_read = SourceVersionRef.read_text
+def test_enrichment_keeps_interleaved_worker_generations_and_frame_order():
+    old_text = "Procedure Old(A)\nEndProcedure\nProcedure Caller()\nEndProcedure"
+    new_text = "Procedure NewMethod(B)\nEndProcedure"
+    old = SourceVersionRef.worker(artifact_id="old", generation=1, source_text=old_text)
+    new = SourceVersionRef.worker(artifact_id="new", generation=2, source_text=new_text)
+    sources = {
+        0: api().ResolvedFrameSource("Common.Module", 1, IDENTITY, old),
+        1: api().ResolvedFrameSource("Common.Module", 1, IDENTITY, new),
+        2: api().ResolvedFrameSource("Common.Module", 3, IDENTITY, old),
+    }
+    calls = []
 
-    def observed_parse(text):
-        parse_calls.append(text)
+    def parse(text):
+        calls.append(text)
         return parse_full_ast_module(text)
 
-    def observed_read(version):
-        source_reads.append(version)
-        return original_read(version)
+    adapter, _, _ = setup_stack(sources=sources, parser=parse)
+    page = adapter.stack[:3].with_methods()
 
-    monkeypatch.setattr(SourceVersionRef, "read_text", observed_read)
-    adapter, backend, _ = setup_stack(parser=observed_parse, registry=registry)
+    assert [(f.method.name, f.method.parameters) for f in page.frames] == [
+        ("Old", ("A",)), ("NewMethod", ("B",)), ("Caller", ()),
+    ]
+    assert calls == [old_text, new_text]
 
-    saved_page = adapter.stack[:4]
-    assert parse_calls == []
-    assert source_reads == []
 
-    other_source = SOURCE.replace("RunFixture", "OtherFixture")
-    registry.publish(
-        replace(IDENTITY, object_id="other"),
-        parse_full_ast_module(other_source).syntax_index,
+def test_missing_method_on_one_line_does_not_hide_other_frames_of_the_same_module():
+    version = SourceVersionRef.worker(
+        artifact_id="fixture", generation=1, source_text="// outside\n" + SOURCE
     )
-    assert registry.get(
-        IDENTITY, original_index.source_sha256, original_index.parser_identity
-    ) is None
-    backend.fence = object()
+    sources = {
+        level: api().ResolvedFrameSource("Common.Module", line, IDENTITY, version)
+        for level, line in enumerate((1, 3))
+    }
+    adapter, _, _ = setup_stack(sources=sources)
 
-    detailed = saved_page.with_methods()
-
-    assert parse_calls == [SOURCE]
-    assert len(source_reads) == 1
-    assert all(frame.method.name == "RunFixture" for frame in detailed.frames)
-    assert registry.get(
-        IDENTITY, original_index.source_sha256, original_index.parser_identity
-    ) is not None
-
-
-def test_existing_registry_version_and_old_worker_pin_need_no_parse():
-    registry = ModuleSyntaxRegistry()
-    old = parse_full_ast_module(SOURCE).syntax_index
-    new = parse_full_ast_module(SOURCE.replace("RunFixture", "NewFixture")).syntax_index
-    registry.publish(IDENTITY, old)
-    registry.publish(IDENTITY, new)
-    adapter, _, _ = setup_stack(registry=registry, parser=forbidden)
-    assert adapter.stack[0].with_method().method.name == "RunFixture"
+    outside, inside = adapter.stack[:2].with_methods().frames
+    assert (outside.method_status, outside.method_reason) == ("unavailable", "method_unavailable")
+    assert inside.method_status == "resolved" and inside.method.parameters == ("Arg",)
+    assert adapter.native_frame_with_method(1).method == inside.method
 
 
 def test_native_physical_identity_keeps_extension_discriminator_without_private_text():
@@ -420,12 +410,10 @@ def test_changed_export_gets_per_frame_status_and_retains_safe_line_output(tmp_p
     assert str(tmp_path) not in repr(result)
 
 
-def test_export_shared_pin_reads_once_and_reuses_exact_registry_version(tmp_path, monkeypatch):
+def test_export_shared_pin_reads_once_per_page(tmp_path, monkeypatch):
     sources = export_sources(tmp_path, [SOURCE])
     sources[1] = sources[0]
-    registry = ModuleSyntaxRegistry()
-    registry.publish(sources[0].identity, parse_full_ast_module(sources[0].version.read_text()).syntax_index)
-    adapter, _, _ = setup_stack(sources=sources, registry=registry, parser=forbidden)
+    adapter, _, _ = setup_stack(sources=sources)
     reads = []
     original = SourceVersionRef.read_text
     def read(pin):

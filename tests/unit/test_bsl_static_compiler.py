@@ -8,6 +8,7 @@ from threading import Barrier
 import pytest
 
 from onec_runtime.bsl.compilation.cell.compiled_cell import (
+    CallPlaceholder,
     CompilationDiagnostic,
     CompiledCell,
 )
@@ -24,6 +25,71 @@ from onec_runtime.bsl.source.mapping import (
 
 def ref(text, unit="book/cell", revision=0):
     return SourceRef(SourceUnitKind.NOTEBOOK_CELL, unit, revision, source_sha256(text))
+
+
+@pytest.mark.parametrize("statement", ["ДобавитьОбработчик", "УдалитьОбработчик"])
+@pytest.mark.parametrize(
+    ("handler", "code", "offending"),
+    [
+        ("КонтекстОтладки.Принять", "capture_root_shape", "КонтекстОтладки"),
+        ("(КонтекстОтладки).Принять", "capture_root_shape", "КонтекстОтладки"),
+        (
+            "e1cRuntimeКонтекст.КонтекстОтладки.Принять",
+            "protected_debug_context",
+            ".КонтекстОтладки",
+        ),
+        (
+            "(e1cRuntimeКонтекст.КонтекстОтладки).Принять",
+            "protected_debug_context",
+            ".КонтекстОтладки",
+        ),
+        (
+            'e1cRuntimeКонтекст["КонтекстОтладки"]',
+            "protected_debug_context",
+            '["КонтекстОтладки"]',
+        ),
+        (
+            'e1cRuntimeКонтекст.Свойство("КонтекстОтладки", X)',
+            "protected_debug_context",
+            '.Свойство("КонтекстОтладки", X)',
+        ),
+    ],
+)
+def test_handler_receiver_enforces_frame_access_rules(statement, handler, code, offending):
+    text = f"{statement} X.E, {handler};"
+    error = BslCompiler().compile(text, ref(text))
+    assert isinstance(error, CompilationDiagnostic)
+    assert error.code == code
+    start = text.index(offending)
+    assert error.span == SourceSpan(start, start + len(offending))
+
+
+@pytest.mark.parametrize("statement", ["ДобавитьОбработчик", "УдалитьОбработчик"])
+@pytest.mark.parametrize(
+    "receiver", ["КонтекстОтладки.Объект", "(КонтекстОтладки.Объект)"]
+)
+def test_handler_can_use_an_explicit_frame_field(statement, receiver):
+    text = f"{statement} X.E, {receiver}.Принять;"
+    cell = BslCompiler().compile(text, ref(text))
+    assert isinstance(cell, CompiledCell)
+    assert cell.body.requires_debug_context
+    assert cell.body.potential_direct_write_roots == ()
+    assert cell.body.template.text == text.replace(
+        "КонтекстОтладки", "__Jupyter1C_КонтекстОтладки"
+    )
+
+
+@pytest.mark.parametrize("statement", ["ДобавитьОбработчик", "УдалитьОбработчик"])
+def test_handler_named_like_debug_frame_is_a_method(statement):
+    text = f"{statement} X.E, e1cRuntimeКонтекст.КонтекстОтладки;"
+    cell = BslCompiler().compile(text, ref(text))
+    assert isinstance(cell, CompiledCell)
+    assert not cell.body.requires_debug_context
+    assert cell.body.template.text == text
+    assert cell.body.placeholders[-1] == CallPlaceholder(
+        ("e1cRuntimeКонтекст", "КонтекстОтладки"),
+        SourceSpan(text.index("e1cRuntimeКонтекст"), len(text) - 1),
+    )
 
 
 def test_allowed_method_execute_does_not_mask_body_or_method_errors():
