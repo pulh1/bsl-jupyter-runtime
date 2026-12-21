@@ -36,8 +36,8 @@ def test_allowed_method_execute_does_not_mask_body_or_method_errors():
 
     source = prefix + "ВызватьИсключение(,А).B; КонецПроцедуры"
     error = compiler.compile(source, ref(source))
-    assert error.code == "raise_continuation"
-    assert error.span == SourceSpan(source.index(".B"), source.index(".B") + 2)
+    assert error.code == "unexpected_token"
+    assert error.span == SourceSpan(source.index(".B"), source.index(".B"))
 
 
 def test_execute_member_call_is_an_ordinary_call_in_a_mixed_cell():
@@ -326,7 +326,7 @@ def test_static_import_does_not_load_legacy_runtime():
         ("A[I()];", "unexpected_token", SourceSpan(6, 6)),
         ("(A).B();", "unexpected_token", SourceSpan(0, 0)),
         ("(A.B()).C();", "unexpected_token", SourceSpan(0, 0)),
-        ("ВызватьИсключение(A,B)+C;", "raise_continuation", SourceSpan(22, 24)),
+        ("ВызватьИсключение(A,B)+C;", "unexpected_token", SourceSpan(22, 22)),
         ("КонтекстОтладки;", "unexpected_token", SourceSpan(15, 15)),
         ("X=КонтекстОтладки;", "capture_root_shape", SourceSpan(2, 17)),
     ],

@@ -83,8 +83,8 @@ _NODE_FIELD_SCHEMA: dict[str, tuple[tuple[str, int], ...]] = {
     "ReturnStatement": (("Value", _ONE), ("span", _IGNORED)),
     "RaiseStatement": (("Parameters", _ONE), ("span", _IGNORED)),
     "RaiseCallParameters": (
-        ("Arguments", _ONE), ("Postfix", _MANY), ("Tail", _ONE),
-        ("span", _IGNORED),
+        ("First", _ONE), ("Postfix", _MANY), ("Tail", _ONE),
+        ("Rest", _MANY), ("span", _IGNORED),
     ),
     "ContinuedExpression": (
         ("PrefixOperators", _IGNORED), ("Primary", _ONE),

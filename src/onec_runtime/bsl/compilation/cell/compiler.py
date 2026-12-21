@@ -49,6 +49,11 @@ class BslCompiler:
     def compile(
         self, source: str, source_ref: SourceRef
     ) -> CompiledCell | CompilationDiagnostic:
+        """Compile one verified revision using a fresh parser cursor.
+
+        Lexical and syntax errors stop analysis. Only a successful analysis
+        produces methods and a body template, all sharing the original cell.
+        """
         original = OriginalSource(ref=source_ref, text=source)
         parser = self._parser.new_instance()
         try:

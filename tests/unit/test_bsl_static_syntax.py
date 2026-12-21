@@ -342,12 +342,48 @@ def test_long_parts_and_method_tail():
     assert body[last.start:last.end] == "F(,X)"
 
 
-def test_raise_continuation_points_at_postfix():
-    from onec_runtime.bsl.compilation.cell.compiler import BslCompiler
-    from onec_runtime.bsl.compilation.cell.compiled_cell import CompilationDiagnostic
+@pytest.mark.parametrize(
+    ("prefix", "continuation"),
+    [
+        ("(А,) // хвост\r\n ", ".M(B).E+С"),
+        ("(А,Б) ", "[I()].E+С"),
+        ("(А,Б) ", "+ С*Д"),
+        ("(,)", ".Поле"),
+        ("(,А)", ".B"),
+        ("(Ф(А,Б),,В) ", "И Г"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("entrypoint", "before", "after"),
+    [
+        ("ОтдельнаяИнструкция", "", ""),
+        ("ЯчейкаНоутбука", "", ";"),
+        ("Модуль", "Процедура P() ", "; КонецПроцедуры"),
+    ],
+)
+def test_raise_argument_list_ends_at_closing_parenthesis(
+    prefix, continuation, entrypoint, before, after
+):
+    statement = before + "ВызватьИсключение" + prefix
+    source = statement + continuation + after
 
-    source = _original("ВызватьИсключение(,А).B;")
-    error = BslCompiler().compile(source.text, source.ref)
-    assert isinstance(error, CompilationDiagnostic)
-    assert error.code == "raise_continuation"
-    assert error.span == SourceSpan(21, 23)
+    with pytest.raises(BslParseError) as error:
+        PythonParserTarget.from_generated().parse_tokens_ast(tokenize(source), entrypoint)
+
+    assert error.value.code == "unexpected_token"
+    assert error.value.span == SourceSpan(len(statement), len(statement))
+
+
+def test_raise_distinguishes_empty_parentheses_from_omitted_argument_slots():
+    parser = PythonParserTarget.from_generated()
+    empty = parser.parse_tokens_ast(tokenize("Raise()"), "ОтдельнаяИнструкция").Parameters
+    assert empty.First is None and empty.Rest == ()
+
+    params = parser.parse_tokens_ast(
+        tokenize("Raise(,A,,B,)"), "ОтдельнаяИнструкция"
+    ).Parameters
+    assert params.First is None
+    a, middle, b, last = params.Rest
+    assert (a.Root.Name, b.Root.Name) == ("A", "B")
+    assert middle.span == SourceSpan(9, 9)
+    assert last.span == SourceSpan(12, 12)

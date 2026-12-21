@@ -43,11 +43,24 @@ _RECEIVER = "__Jupyter1C_ПолучитьПолучатель"
 
 @dataclass(frozen=True, slots=True)
 class _Edit:
+    """Replace `extent` in the original cell with the output of `emit`.
+
+    An empty extent inserts text at a boundary. The callback runs when the
+    output position is known, so maps and placeholders use final offsets.
+    """
+
     extent: SourceSpan
     emit: Callable[[_Renderer], None]
 
 
 class _Renderer:
+    """Apply original-coordinate edits in one pass over the selected spans.
+
+    `source` is the complete cell. `builder` emits text and its map together.
+    `placeholders` records deferred bindings in template coordinates.
+    `normalize` selects LF line endings for executable methods.
+    """
+
     def __init__(self, source: str, *, normalize: bool = False) -> None:
         self.source = source
         self.builder = SourceTransformBuilder(source)
@@ -55,6 +68,11 @@ class _Renderer:
         self.normalize = normalize
 
     def copy(self, span: SourceSpan) -> None:
+        """Keep the map tied to the original cell even when normalizing lines.
+
+        For CRLF, skip CR and copy the original LF exactly. A lone CR
+        produces a derived LF because the character itself changes.
+        """
         if not span.length:
             return
         if not self.normalize:
@@ -74,6 +92,7 @@ class _Renderer:
             self.builder.copy(SourceSpan(cursor, span.end))
 
     def placeholder(self, span: SourceSpan, name: str | tuple[str, ...]) -> None:
+        """Copy a root name or call path and record its span after earlier edits."""
         start = self.builder.output_length
         self.copy(span)
         output = SourceSpan(start, self.builder.output_length)
@@ -84,6 +103,7 @@ class _Renderer:
         )
 
     def render(self, span: SourceSpan, edits: list[_Edit]) -> None:
+        """Emit one part, copying gaps and rejecting overlapping replacements."""
         cursor = span.start
         # Empty edits precede replacements and retain scheduling order on ties.
         for edit in sorted(edits, key=lambda e: (e.extent.start, e.extent.end)):
@@ -113,6 +133,11 @@ def _slot(span: SourceSpan, name: str | tuple[str, ...]) -> _Edit:
 def _assignment_edits(
     parsed: ParsedCell, statement: ast.SimpleStatement
 ) -> list[_Edit]:
+    """Turn X = expr into a single Вставить call when the statement runs.
+
+    Replace only the prefix and insert the closing parenthesis. The expression
+    stays in place so its nested edits apply once in original coordinates.
+    """
     step = cast("ast.AccessStep", statement.Head)
     target = cast("ast.NameRef", step.Head).span
     value = cast("Expression", step.Value).span
@@ -130,6 +155,7 @@ def _assignment_edits(
 def _loop_controls(
     body: object,
 ) -> Iterator[ast.ContinueStatement | ast.BreakStatement]:
+    """Find transitions belonging to this loop, skipping nested loop bodies."""
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     stack = [body]
@@ -143,9 +169,14 @@ def _loop_controls(
 
 
 def _loop_edits(parsed: ParsedCell, outer: ast.ForStatement) -> list[_Edit]:
+    """Keep the native loop variable and the notebook field in sync.
+
+    BSL requires a bare variable in the header. Publish it on each entry,
+    then copy field writes back before the next iteration, Continue or
+    Break. The final publication also covers a loop with no iterations.
+    """
     header = cast("ast.ForRangeHeader | ast.ForEachHeader", outer.Header)
-    # Native loop syntax requires a bare variable. Publish its live value before
-    # each body entry and copy user writes back at the transitions.
+    # The original offset distinguishes nested loops even when names coincide.
     temporary = f"__Jupyter1C_Счетчик{outer.span.start}"
     name = cast(str, header.Variable)
     varspan = parsed.identifier_span(header.span, name)
@@ -161,7 +192,6 @@ def _loop_edits(parsed: ParsedCell, outer: ast.ForStatement) -> list[_Edit]:
     ]
     for node in _loop_controls(body):
         edits.append(_insert(node.span.start, sync, varspan))
-    # Publish the temporary on the reached exit path, including zero iterations.
     edits.append(_insert(outer.span.end, ";" + publish, varspan))
     return edits
 
@@ -169,6 +199,11 @@ def _loop_edits(parsed: ParsedCell, outer: ast.ForStatement) -> list[_Edit]:
 def _body_edits(
     parsed: ParsedCell, part: SyntaxPart, analysis: CellAnalysis
 ) -> list[_Edit]:
+    """Emit known bindings and reserve only unresolved names for later binding.
+
+    A lexically bound R in R.M() already identifies a notebook field.
+    Qualify R before considering a placeholder for the whole call head.
+    """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     edits: list[_Edit] = []
@@ -198,6 +233,11 @@ def _body_edits(
 
 
 def emit_body(parsed: ParsedCell, analysis: CellAnalysis) -> BodyTemplate | None:
+    """Join top-level statements, returning None when the cell has none.
+
+    Keep comments and whitespace between adjacent statements. Across
+    omitted methods insert one LF anchored to the next statement.
+    """
     parts = tuple(p for p in parsed.items if p.declaration is None)
     if not parts:
         return None
@@ -221,6 +261,13 @@ def emit_body(parsed: ParsedCell, analysis: CellAnalysis) -> BodyTemplate | None
 
 
 def _inline_root(access: Access) -> _Edit:
+    """Select a live notebook field or fall back to the global context.
+
+    Test field presence because a stored value may be Неопределено.
+    In Изменить(R), the field branch must remain assignable so a parameter
+    passed by reference can update R. Returning its value from a helper
+    would lose that connection to the field.
+    """
     name = access.root_name
     span = access.root_span
 
@@ -233,12 +280,18 @@ def _inline_root(access: Access) -> _Edit:
 
 
 def _helper_root(access: Access, helper: str) -> _Edit:
+    """Replace only the receiver, preserving subsequent steps and their operands."""
     return _replace_synthetic(access.root_span, f'{helper}("{access.root_name}")')
 
 
 def emit_method(
     parsed: ParsedCell, part: SyntaxPart, analysis: CellAnalysis
 ) -> MethodDecl:
+    """Produce an exported method with a map to the full cell and no placeholders.
+
+    The method may run against different notebook values. Resolve free names
+    at each use while preserving local names and ordinary direct calls.
+    """
     decl = part.declaration
     if decl is None:
         raise ValueError("method emission requires a method declaration")
@@ -258,12 +311,16 @@ def emit_method(
             continue
         if use.root_kind is not AccessRootKind.FREE:
             continue
+        # R.M()[I] can use a module override for R.M. In R[I].M() or
+        # (R).M() the receiver is the result of an ordinary value lookup.
         if use.call_head is not None and use.call_head.qualified:
             edits.append(_helper_root(access, _RECEIVER))
         elif use.outer_postfix or (
             access.postfix
             and (access.has_index or use.role is not AccessRole.VALUE)
         ):
+            # Keep a callable base for indexes, steps outside parentheses
+            # and positions such as R.Field = X where ?(...) cannot stand.
             edits.append(_helper_root(access, _ROOT))
         else:
             edits.append(_inline_root(access))

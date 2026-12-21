@@ -1,4 +1,9 @@
-"""Single-step source maps and projection across compatible transformations."""
+"""Single-step source maps and projection across compatible transformations.
+
+A segment describes a whole piece of output. A hit describes a match for
+one query. In both directions `generated` addresses the output and `origin`
+or `anchor` addresses the input. Only the side being searched changes.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +14,8 @@ from itertools import pairwise
 
 from .coordinates import Boundary, Query, SourceSpan, _require_int, _require_str
 
+# A synthetic fragment can point to a side of a gap, a nonempty input
+# expression, or nothing when it has no connection to the input.
 Anchor = Query | None
 
 
@@ -18,6 +25,7 @@ def _require_span(span: SourceSpan) -> None:
 
 
 def _check_query(query: Query, length: int | None = None) -> None:
+    """Allow an outward-facing boundary at either end, but reject empty spans."""
     if isinstance(query, Boundary):
         end = query.offset
     else:
@@ -40,6 +48,11 @@ def _start(query: Query) -> int:
 
 @dataclass(frozen=True, slots=True)
 class CopyHit:
+    """Exact match between `generated` and `origin` for the selected portion.
+
+    Ranges have the same length. Boundaries keep their side across the copy.
+    """
+
     generated: Query
     origin: Query
 
@@ -53,6 +66,7 @@ class CopyHit:
             raise ValueError("a copied span must preserve its length")
 
     def _project_through(self, inner: SourceMap) -> tuple[Hit, ...]:
+        """Shift each inner match back to its portion of the outer output."""
         delta = _start(self.generated) - _start(self.origin)
         return tuple(
             replace(part, generated=part.generated.shift(delta))
@@ -62,6 +76,12 @@ class CopyHit:
 
 @dataclass(frozen=True, slots=True)
 class DerivedHit:
+    """The selected `generated` portion depends on the whole `origin` range.
+
+    Even a single output character or boundary may require the full input
+    expression to explain it.
+    """
+
     generated: Query
     origin: SourceSpan
 
@@ -70,6 +90,11 @@ class DerivedHit:
         _require_span(self.origin)
 
     def _project_through(self, inner: SourceMap) -> tuple[Hit, ...]:
+        """Keep the same outer range for each contribution to the replacement.
+
+        There is no character-level split to recover. If the replaced text
+        included an insertion, that branch keeps its synthetic anchor.
+        """
         result: list[Hit] = []
         for part in inner.project(self.origin):
             if isinstance(part, SyntheticHit):
@@ -83,6 +108,12 @@ class DerivedHit:
 
 @dataclass(frozen=True, slots=True)
 class SyntheticHit:
+    """Match in inserted `generated` text with an optional diagnostic `anchor`.
+
+    The anchor explains where the insertion belongs. It makes no claim
+    that the input contained the generated characters.
+    """
+
     generated: Query
     anchor: Anchor
 
@@ -91,6 +122,7 @@ class SyntheticHit:
         _check_anchor(self.anchor)
 
     def _project_through(self, inner: SourceMap) -> tuple[Hit, ...]:
+        """Follow the anchor alone. A boundary through Derive becomes a range."""
         if self.anchor is None:
             return (self,)
         return tuple(
@@ -104,6 +136,11 @@ Hit = CopyHit | DerivedHit | SyntheticHit
 
 @dataclass(frozen=True, slots=True)
 class Copy:
+    """A verbatim copy from `origin` to `generated` at a constant offset.
+
+    Both searches clip to the intersection and shift that exact portion.
+    """
+
     generated: SourceSpan
     origin: SourceSpan
 
@@ -128,6 +165,12 @@ class Copy:
 
 @dataclass(frozen=True, slots=True)
 class Derive:
+    """A nonempty replacement of `origin` by `generated`, possibly of a different length.
+
+    A forward query retains the entire origin. In reverse, any overlap
+    with the origin makes the whole replacement a candidate.
+    """
+
     generated: SourceSpan
     origin: SourceSpan
 
@@ -147,6 +190,13 @@ class Derive:
 
 @dataclass(frozen=True, slots=True)
 class Synthetic:
+    """A nonempty `generated` insertion with an optional input `anchor`.
+
+    A directed anchor needs a character on the selected side. A range
+    anchors the insertion to a whole construct. With no anchor the insertion
+    remains visible in forward projections and has no reverse candidate.
+    """
+
     generated: SourceSpan
     anchor: Anchor
 
@@ -186,15 +236,18 @@ def _check_length(length: int) -> None:
 
 
 def _ordered_hits(hits: Iterable[Hit]) -> tuple[Hit, ...]:
+    """Remove exact duplicates, preserving discovery order at equal output offsets."""
     return tuple(sorted(dict.fromkeys(hits), key=lambda hit: _start(hit.generated)))
 
 
 @dataclass(frozen=True, slots=True)
 class ProjectionResult:
-    """Hits keep the outer output axis. Only their input axis changes at each step.
+    """All contributions to a query in the outermost output.
 
-    Several hits may describe contributions to the same output range.
-    A synthetic contribution can coexist with derived ones.
+    Several `hits` may share one output range, including both derived and
+    synthetic contributions. Their count alone says nothing about ambiguity.
+    `input_length` identifies the extent of the current input even when
+    there are no hits, so the next step can still check compatibility.
     """
 
     hits: tuple[Hit, ...]
@@ -216,6 +269,12 @@ class ProjectionResult:
         return bool(self.hits)
 
     def project(self, inner: SourceMap) -> ProjectionResult:
+        """Follow origins and anchors through the preceding transformation.
+
+        For A → B → C, project a query on C through the B → C map first.
+        Passing the A → B map here keeps generated positions in C and
+        moves input positions from B to A.
+        """
         if self.input_length != inner.output_length:
             raise ValueError("coordinate chain lengths do not agree")
         hits = _ordered_hits(part for hit in self for part in hit._project_through(inner))
@@ -224,13 +283,19 @@ class ProjectionResult:
 
 @dataclass(frozen=True, slots=True)
 class SourceMap:
-    """One transformation with contiguous copies joined on both axes."""
+    """One transformation from `input_length` to `output_length` code points.
+
+    `segments` cover the output in order, exactly once. The input can be
+    skipped, reordered or copied repeatedly. Omitting input expresses
+    deletion, so a completely empty output has no segments.
+    """
 
     input_length: int
     output_length: int
     segments: tuple[Segment, ...]
 
     def __post_init__(self) -> None:
+        """Check coverage and coalesce copies contiguous in both texts."""
         _check_length(self.input_length)
         _check_length(self.output_length)
         if type(self.segments) is not tuple:
@@ -265,7 +330,11 @@ class SourceMap:
             object.__setattr__(self, "segments", tuple(normalized))
 
     def project(self, query: Query) -> ProjectionResult:
-        """Project a generated range or a single side of a seam to the input."""
+        """Find the input contributions to a nonempty output span or boundary.
+
+        Search by the selected character so a boundary at a join picks
+        exactly one segment. An outward-facing boundary has no match.
+        """
         _check_query(query, self.output_length)
         first = query._neighbor if isinstance(query, Boundary) else query.start
         index = bisect_right(self.segments, first, key=lambda segment: segment.generated.end)
@@ -281,7 +350,11 @@ class SourceMap:
         return ProjectionResult(tuple(hits), self.input_length)
 
     def candidates(self, query: Query) -> tuple[Hit, ...]:
-        """Find every output placement whose origin or anchor intersects the input."""
+        """Return output placements matching the input in generated order.
+
+        Copies may yield several placements on one line. Derived ranges
+        and synthetic anchors retain their kinds for the caller to interpret.
+        """
         _check_query(query, self.input_length)
         return tuple(
             hit for segment in self.segments if (hit := segment.candidate(query)) is not None
@@ -289,7 +362,13 @@ class SourceMap:
 
 
 def candidate_chain(outer_to_inner: tuple[SourceMap, ...], original: Query) -> tuple[Hit, ...]:
-    """Find final placements, then verify each branch against the original query."""
+    """Find final placements of `original` across a nonempty chain of maps.
+
+    Supply maps in projection order, from final output back to original
+    input. Search in reverse order to find candidate output coordinates.
+    Then project those coordinates forward through the supplied tuple to
+    distinguish contributions that a replacement combined into one range.
+    """
     if not outer_to_inner:
         raise ValueError("coordinate chain must contain at least one transformation")
     for outer, inner in pairwise(outer_to_inner):
@@ -320,6 +399,8 @@ def candidate_chain(outer_to_inner: tuple[SourceMap, ...], original: Query) -> t
 
 @dataclass(frozen=True, slots=True)
 class MappedSource:
+    """Generated `text` paired with its `source_map` to the immediate input."""
+
     text: str = field(repr=False)
     source_map: SourceMap
 
@@ -330,7 +411,12 @@ class MappedSource:
 
 
 class SourceTransformBuilder:
-    """Emit one output, retaining only immediate input coordinates."""
+    """Build text and its single-step map together, in output order.
+
+    `_input` provides the text for exact copies. Each entry of `_parts`
+    pairs an emitted fragment with its segment. All origins and anchors
+    refer to the unchanged input, regardless of earlier emissions.
+    """
 
     def __init__(self, input_text: str) -> None:
         _require_str(input_text, "input text")
@@ -339,6 +425,7 @@ class SourceTransformBuilder:
 
     @property
     def output_length(self) -> int:
+        """Offset at which the next emitted fragment will begin."""
         return self._parts[-1][1].generated.end if self._parts else 0
 
     def _generated(self, text: str) -> SourceSpan:
@@ -359,12 +446,15 @@ class SourceTransformBuilder:
             self._append(text, Copy(self._generated(text), origin))
 
     def derive(self, text: str, origin: SourceSpan) -> None:
+        """Emit a nonempty replacement. To delete input, skip it instead."""
         self._append(text, Derive(self._generated(text), origin))
 
     def synthetic(self, text: str, anchor: Anchor) -> None:
+        """Insert nonempty service text, optionally tied to an input location."""
         self._append(text, Synthetic(self._generated(text), anchor))
 
     def finish(self) -> MappedSource:
+        """Return a snapshot with adjacent exact copies normalized by SourceMap."""
         text = "".join(text for text, _ in self._parts)
         segments = tuple(segment for _, segment in self._parts)
         return MappedSource(text, SourceMap(len(self._input), self.output_length, segments))

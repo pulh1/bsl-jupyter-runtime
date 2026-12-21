@@ -9,12 +9,23 @@ from onec_runtime.bsl.source.mapping import MappedSource
 
 @dataclass(frozen=True, slots=True, repr=False)
 class FreeRootPlaceholder:
+    """A free `name` awaiting binding at `template_span` in the emitted body.
+
+    The span covers the root identifier alone, leaving later steps intact.
+    """
+
     name: str
     template_span: SourceSpan
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class CallPlaceholder:
+    """A call or handler `path` to resolve as a unit when binding the body.
+
+    `template_span` covers the name path in the emitted template, excluding
+    arguments. A qualified path may refer to an object or a module.
+    """
+
     path: tuple[str, ...]
     template_span: SourceSpan
 
@@ -24,6 +35,12 @@ Placeholder = FreeRootPlaceholder | CallPlaceholder
 
 @dataclass(frozen=True, slots=True, repr=False)
 class MethodDecl:
+    """A method ready for placement, with its original spelling in `name`.
+
+    `source` is the whole cell. `executable` contains only the emitted
+    method and maps its local offsets directly to that cell.
+    """
+
     name: str
     source: OriginalSource
     executable: MappedSource
@@ -35,6 +52,14 @@ class MethodDecl:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class BodyTemplate:
+    """Statements prepared for binding against the execution environment.
+
+    `template` maps to the full cell. Its ordered, disjoint `placeholders`
+    use offsets in the template. `requires_debug_context` signals a frame
+    dependency. `potential_direct_write_roots` names fields that the body
+    may assign directly, regardless of which branches run.
+    """
+
     template: MappedSource
     placeholders: tuple[Placeholder, ...]
     requires_debug_context: bool
@@ -55,6 +80,12 @@ class BodyTemplate:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class CompiledCell:
+    """Successful static compilation of one `visible` source revision.
+
+    `declarations` contains the methods in source order. `body` is absent
+    for empty cells and cells containing only method declarations.
+    """
+
     visible: OriginalSource
     declarations: tuple[MethodDecl, ...]
     body: BodyTemplate | None
@@ -74,6 +105,13 @@ class CompiledCell:
 
 @dataclass(frozen=True, slots=True)
 class CompilationDiagnostic:
+    """One failure identified by `code` with a source-independent `message`.
+
+    `span` marks the error in `source_ref` and can be empty at a parser
+    position. `related_spans` refer to the same revision, for example the
+    first declaration of a duplicate method.
+    """
+
     code: str
     message: str
     source_ref: SourceRef

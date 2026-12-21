@@ -11,11 +11,14 @@ if TYPE_CHECKING:
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     Head = ast.NameRef | ast.MethodCall
+    # A marker retains the leading dot for diagnostics. A postfix value exposes
+    # the member itself. An index keeps its brackets in both representations.
     Postfix = Head | ast.IndexAccess
     PostfixMarker = ast.MemberAccess | ast.IndexAccess
 
 
 def identifier(head: Head) -> ast.NameRef:
+    """Return the identifier with its original spelling and span, excluding arguments."""
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     if isinstance(head, ast.MethodCall):
@@ -32,7 +35,12 @@ def postfix_value(marker: PostfixMarker) -> Postfix:
 
 
 def direct_target(statement: ast.SimpleStatement) -> ast.NameRef | None:
-    """Return the name for X = value, excluding member and indexed writes."""
+    """Return the name written by a direct assignment such as X = V().
+
+    The grammar attaches the value to the last step. In X.Field = V() the
+    first step has no value. In X[I] = V() it has both a value and an index.
+    Both forms read X to locate the actual target.
+    """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     first = cast(ast.AccessStep, statement.Head)
@@ -47,7 +55,16 @@ def direct_target(statement: ast.SimpleStatement) -> ast.NameRef | None:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Access:
-    """One access in source order. A statement's RHS is outside the access span."""
+    """One access shared by expression and statement analysis.
+
+    `root` is the initial name or call. `postfix` lists subsequent members,
+    calls and indexes in evaluation order. For R[I].M(X) it holds [I] then
+    M(X). For R.M(X)[I] the order is reversed. The expressions I and X are
+    separate accesses inside those steps.
+
+    `assignment` retains the whole statement for any write, including a
+    write to a member or index. It is absent for reads and standalone calls.
+    """
 
     root: Head
     postfix: tuple[Postfix, ...]
@@ -55,6 +72,7 @@ class Access:
 
     @property
     def span(self) -> SourceSpan:
+        """Cover the complete access, stopping before the assignment operator."""
         last = self.postfix[-1] if self.postfix else self.root
         return SourceSpan(self.root.span.start, last.span.end)
 
@@ -69,6 +87,7 @@ class Access:
 
     @property
     def direct_assignment(self) -> ast.SimpleStatement | None:
+        """Keep the assignment only when it writes the root variable itself."""
         if self.assignment is not None and direct_target(self.assignment) is not None:
             return self.assignment
         return None
@@ -88,6 +107,12 @@ class Access:
 
     @classmethod
     def from_node(cls, node: ast.SimpleStatement | ast.AccessChain) -> Access:
+        """Expose both grammar shapes as the same ordered chain.
+
+        Expressions already store a flat postfix. Statements link steps
+        through Next, with each step owning the indexes before the next dot.
+        Walk those links iteratively so long chains use constant stack depth.
+        """
         from onec_runtime.bsl.language import generated_semantic_parser as ast
 
         if isinstance(node, ast.AccessChain):

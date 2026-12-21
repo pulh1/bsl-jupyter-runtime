@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 
 def children(node: object) -> Iterator[object]:
-    """Generated nodes contain scalar values, dataclasses and tuples of nodes."""
+    """Yield immediate AST children in field and tuple order, skipping span metadata."""
     if not is_dataclass(node):
         return
     for attr in fields(node):
@@ -41,15 +41,24 @@ def children(node: object) -> Iterator[object]:
 
 
 def walk_nodes(root: object) -> Iterator[object]:
+    """Visit parents before children without recursing down long access chains."""
     stack = [root]
     while stack:
         node = stack.pop()
         yield node
+        # pop() takes the last child pushed, so push the first child last.
         stack.extend(reversed(tuple(children(node))))
 
 
 @dataclass(frozen=True, slots=True)
 class SyntaxPart:
+    """One top-level method or statement in a mixed cell.
+
+    `ordinal` indexes both ParsedCell.items and CellAnalysis.accesses.
+    `node` is the parsed construct. `extent` is the original range to emit,
+    including a statement's following semicolon when present.
+    """
+
     ordinal: int
     node: object = field(repr=False)
     extent: SourceSpan
@@ -65,6 +74,13 @@ class SyntaxPart:
 
 @dataclass(frozen=True, slots=True)
 class ParsedCell:
+    """Syntax and token positions for one unchanged `source` revision.
+
+    `items` keeps methods and statements interleaved in source order.
+    `token_starts` indexes `tokens` by original offset so edits can locate
+    punctuation omitted from the AST without scanning the entire cell.
+    """
+
     source: OriginalSource
     tokens: tuple[Token, ...] = field(repr=False)
     token_starts: tuple[int, ...] = field(repr=False)
@@ -96,6 +112,7 @@ class ParsedCell:
         raise RuntimeError("generated boundary lacks preceding author token")
 
     def identifier_span(self, span: SourceSpan, name: str) -> SourceSpan:
+        """Require the first identifier in the construct to match the declared name."""
         token = self.token_in(span, "ID")
         if token.text != name:
             raise RuntimeError("generated identifier disagrees with author token")
@@ -103,6 +120,7 @@ class ParsedCell:
 
 
 def parse_cell(source: OriginalSource, parser: PythonParserTarget) -> ParsedCell:
+    """Parse once, keeping all part extents relative to the complete cell."""
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     tokens = tuple(tokenize(source.text))

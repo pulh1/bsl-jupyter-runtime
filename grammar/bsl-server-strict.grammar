@@ -197,20 +197,15 @@
     @RaiseStatement -= ВЫЗВАТЬИСКЛЮЧЕНИЕ
     Parameters = <ПараметрыВызватьИсключение>?
 
+// Only a comma at this nesting level commits to the argument-list form.
+// Without it, preserve continuations such as (F(A,B)).X and (X) + Y.
 <ПараметрыВызватьИсключение> ::=
-      @RaiseCallParameters Arguments = <АргументыВызова>
-        Postfix += <ПостфиксДоступа>*
-        Tail = <ХвостВыраженияПослеПервичного>
+      @RaiseCallParameters -= '(' First = <Выражение>?
+        ( -= ')' Postfix += <ПостфиксДоступа>*
+          Tail = <ХвостВыраженияПослеПервичного>
+        | (-= ',' Rest += <Аргумент>)+ -= ')'
+        )
     | <ВыражениеБезНачальнойСкобки>
-
-// The platform supports both the legacy statement form
-//
-//   ВызватьИсключение Выражение
-//
-// and the parenthesized multi-argument form. Factoring the leading '(' keeps
-// both forms predictive with k=1. A continuation after parenthesized arguments
-// also preserves legacy expressions such as `(X) + Y`; semantic validation
-// must reject that continuation when the parentheses contain multiple args.
 
 // First occurrences of bindings determine the generated AST field order.
 // Keep PrefixOperators first and declare the full ExpressionTail first so

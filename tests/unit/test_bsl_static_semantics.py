@@ -150,7 +150,6 @@ def test_frame_roles_and_candidates():
         'X=e1cRuntimeКонтекст["КонтекстОтладки"].X;',
         'e1cRuntimeКонтекст.Свойство("КонтекстОтладки", X);',
         "Выполнить(Код);",
-        "ВызватьИсключение(,А).B;",
     ],
 )
 def test_invalid_static_forms(text):
@@ -188,32 +187,24 @@ def test_method_execute_operand_still_checks_free_debug_context():
 
 @pytest.mark.parametrize("in_method", [False, True])
 @pytest.mark.parametrize(
-    ("arguments", "offending"),
+    ("arguments", "reads"),
     [
-        ("(А,) // хвост\r\n .M(B).E+С", ".M(B)"),
-        ("(А,Б) [I()].E+С", "[I()]"),
-        ("(А,Б) + С*Д", "+ С*Д"),
-        ("(,).Поле", ".Поле"),
-        ("(А,Б)", None),
-        ("(А).Поле", None),
-        ("(А)[0]", None),
-        ("(А) + Б", None),
-        ("().Поле", None),
+        ("(А,Б)", ["А", "Б"]),
+        ("(,А,,Б,)", ["А", "Б"]),
+        ("(А).Поле", ["А"]),
+        ("(А)[Индекс]", ["А", "Индекс"]),
+        ("(А) + Б", ["А", "Б"]),
+        ("(Ф(А,Б)).Поле + В", ["Ф", "А", "Б", "В"]),
+        ("().Поле", []),
     ],
 )
-def test_raise_continuation_uses_original_marker_in_both_scopes(
-    arguments, offending, in_method
-):
+def test_raise_reads_arguments_and_continuation_in_source_order(arguments, reads, in_method):
     source = f"ВызватьИсключение{arguments};"
     if in_method:
         source = f"Процедура P() {source} КонецПроцедуры"
     _, result = analyze(source)
-    if offending is None:
-        assert not isinstance(result, CompilationDiagnostic)
-    else:
-        start = source.index(offending)
-        assert result.code == "raise_continuation"
-        assert result.span == SourceSpan(start, start + len(offending))
+    assert not isinstance(result, CompilationDiagnostic)
+    assert [use.access.root_name for use in result.accesses[0]] == reads
 
 
 def test_duplicate_and_reserved_identifiers():

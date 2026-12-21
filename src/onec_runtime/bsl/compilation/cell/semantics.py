@@ -15,7 +15,6 @@ from onec_runtime.bsl.language.access import (
     identifier,
     postfix_value,
 )
-from onec_runtime.bsl.language.statements import invalid_raise_continuation
 from onec_runtime.bsl.source.coordinates import SourceSpan
 
 if TYPE_CHECKING:
@@ -44,35 +43,56 @@ _MESSAGES = {"сообщить", "message"}
 
 
 class AccessRootKind(Enum):
-    METHOD_NAME = auto()  # A method position, independent of any implementation.
-    LOCAL = auto()
-    NOTEBOOK = auto()
-    FREE = auto()
-    FRAME = auto()
+    """What the compiler knows about the first name before session binding."""
+
+    METHOD_NAME = auto()  # Unqualified call or handler name, still unresolved.
+    LOCAL = auto()  # Parameter or variable bound within this method.
+    NOTEBOOK = auto()  # Variable bound anywhere in the cell body.
+    FREE = auto()  # Lookup depends on the environment at execution time.
+    FRAME = auto()  # Explicit reference to the debug frame via КонтекстОтладки.
 
 
 class AccessRole(Enum):
-    VALUE = auto()
-    TARGET = auto()
-    STATEMENT = auto()
-    HANDLER = auto()
-    EVENT = auto()
+    """Syntactic position of the whole access, independent of root ownership."""
+
+    VALUE = auto()  # Expression operand, including arguments and index expressions.
+    TARGET = auto()  # Left side of an assignment, possibly a member or index.
+    STATEMENT = auto()  # Call used as a standalone statement.
+    HANDLER = auto()  # Second operand of AddHandler or RemoveHandler.
+    EVENT = auto()  # First operand of AddHandler or RemoveHandler.
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class CallHead:
-    """Contiguous name path up to the first call or handler designator."""
+    """The part of a call or handler name that can be bound as a unit.
+
+    For A.B(X).C(), `path` is ("A", "B") in the author's spelling and
+    `span` covers A.B in the original cell, including any intervening trivia.
+    Arguments and later steps remain available for independent edits.
+    """
 
     path: tuple[str, ...]
     span: SourceSpan
 
     @property
     def qualified(self) -> bool:
+        """A receiver precedes the name. Its identity is still unknown."""
         return len(self.path) > 1
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class AccessUse:
+    """One occurrence of an access in its lexical and syntactic context.
+
+    `access` describes the chain itself. `root_kind` classifies its first
+    name and `role` describes how the enclosing statement uses the chain.
+    `call_head` is present only when a name path reaches a call or handler.
+
+    `outer_postfix` holds steps applied outside grouping parentheses, from
+    inside out. In ((R.A)[I]).B, .A belongs to the access and [I], .B are
+    outer steps. I has a separate use with its own context.
+    """
+
     access: Access
     root_kind: AccessRootKind
     role: AccessRole
@@ -81,6 +101,7 @@ class AccessUse:
 
     @property
     def first_postfix(self) -> Postfix | None:
+        """Find the first step after the root, treating (R).X like R.X."""
         if self.access.postfix:
             return self.access.postfix[0]
         if self.outer_postfix:
@@ -89,18 +110,33 @@ class AccessUse:
 
     @property
     def is_message_call(self) -> bool:
+        """Intercept Сообщить() and Message() only as unqualified calls."""
         return self.access.root_is_call and self.access.root_name.casefold() in _MESSAGES
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class CellAnalysis:
-    # Indexed by SyntaxPart.ordinal, including parts without accesses.
+    """Facts for emission, independent of the current notebook session.
+
+    `accesses[part.ordinal]` holds the occurrences in one top-level part,
+    including an empty tuple for a part without accesses.
+    `requires_debug_context` records whether the body needs a debug frame.
+    `potential_direct_write_roots` lists frame fields assigned directly,
+    once per case-insensitive name in first-write order. Control flow may
+    skip any of these writes.
+    """
+
     accesses: tuple[tuple[AccessUse, ...], ...]
     requires_debug_context: bool
     potential_direct_write_roots: tuple[str, ...]
 
 
 def _variable_binding_sites(root: object) -> Iterator[tuple[str, SourceSpan]]:
+    """Yield each binding's spelling and enclosing span, including repeats.
+
+    Parameters, local declarations, direct writes and loop variables bind
+    names. A write to R.X or R[I] relies on an existing R.
+    """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     for node in walk_nodes(root):
@@ -125,6 +161,12 @@ def _arguments(call: object) -> tuple[Argument, ...]:
 def _access_nodes(
     root: object,
 ) -> Iterator[tuple[Access, AccessRole, tuple[PostfixMarker, ...]]]:
+    """Walk accesses with the role and outer steps inherited from their parent.
+
+    Grouping carries this context to the grouped operand. Arguments and
+    indexes start fresh. In (R).M(X[I]), only R receives the outer .M(X[I]).
+    Push siblings in reverse order so the stack visits them left to right.
+    """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     stack: list[tuple[object, AccessRole, tuple[PostfixMarker, ...]]] = [
@@ -152,15 +194,14 @@ def _access_nodes(
             stack.append((node.Event, AccessRole.EVENT, ()))
             continue
         if isinstance(node, ast.RaiseCallParameters) and node.Postfix:
-            # A single parenthesized operand can start a continued expression.
-            # The index, actuals and tail are separate reads of their own.
-            args = _arguments(node.Arguments)
-            if len(args) == 1:
-                postfix = cast("tuple[PostfixMarker, ...]", node.Postfix)
-                stack.append((node.Tail, AccessRole.VALUE, ()))
-                stack.extend((p, AccessRole.VALUE, ()) for p in reversed(postfix))
-                stack.append((args[0], AccessRole.VALUE, postfix))
-                continue
+            # Only the grouped operand receives the postfix. Indexes, arguments
+            # and the expression tail remain independent reads.
+            postfix = cast("tuple[PostfixMarker, ...]", node.Postfix)
+            stack.append((node.Tail, AccessRole.VALUE, ()))
+            stack.extend((p, AccessRole.VALUE, ()) for p in reversed(postfix))
+            if node.First is not None:
+                stack.append((node.First, AccessRole.VALUE, postfix))
+            continue
         if isinstance(node, ast.ParenthesizedExpression):
             postfix = cast("tuple[PostfixMarker, ...]", node.Postfix)
             stack.extend((p, AccessRole.VALUE, ()) for p in reversed(postfix))
@@ -173,6 +214,12 @@ def _access_nodes(
 
 
 def _call_head(access: Access, *, designator: bool) -> CallHead | None:
+    """Follow names up to the first call or the final handler name.
+
+    R.M()[I] has the head R.M. In R[I].M() the index interrupts the name
+    path before a call is reached. A handler designator can end in R.M
+    without parentheses.
+    """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     root = identifier(access.root)
@@ -195,6 +242,12 @@ def _call_head(access: Access, *, designator: bool) -> CallHead | None:
 def _root_kind(
     key: str, head: CallHead | None, scope: set[str], *, in_method: bool
 ) -> AccessRootKind:
+    """Classify a case-folded name using the complete scope of this occurrence.
+
+    F() occupies a method position even if a variable F exists. For R.F()
+    the receiver R follows variable lookup. Method locals can shadow the
+    debug-frame name.
+    """
     if head is not None and not head.qualified:
         return AccessRootKind.METHOD_NAME
     if in_method and key in scope:
@@ -209,6 +262,7 @@ def _root_kind(
 def _resolve_accesses(
     root: object, scope: set[str], *, in_method: bool
 ) -> Iterator[AccessUse]:
+    """Combine access shape and lexical ownership without consulting live names."""
     for access, role, outer_postfix in _access_nodes(root):
         head = _call_head(
             access, designator=role is AccessRole.HANDLER and not outer_postfix
@@ -239,6 +293,11 @@ def _literal_is_frame(parsed: ParsedCell, node: Argument) -> bool:
 
 
 def _protected_access(parsed: ParsedCell, first: Postfix) -> bool:
+    """Recognize direct extraction of the debug frame from the service object.
+
+    Besides field and literal-index access, Свойство(key, out) can expose
+    the frame. Свойство(key) alone only tests whether the field exists.
+    """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     if isinstance(first, ast.IndexAccess):
@@ -263,7 +322,12 @@ def _check_access(
     *,
     in_method: bool,
 ) -> bool:
-    """Check one occurrence and return whether it needs the debug frame."""
+    """Report forbidden frame access and return whether a frame is required.
+
+    Record a possible write for КонтекстОтладки.X = V. A write to
+    КонтекстОтладки.X.Y or КонтекстОтладки.X[I] changes a nested value
+    without assigning the frame field X itself.
+    """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     first = use.first_postfix
@@ -310,22 +374,13 @@ def _check_identifiers(parsed: ParsedCell, fail: ReportError) -> None:
             )
 
 
-def _check_statements(root: object, fail: ReportError, *, in_method: bool) -> None:
+def _check_body_statements(root: object, fail: ReportError) -> None:
+    """Reject dynamic execution at any nesting depth in the notebook body only."""
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     for node in walk_nodes(root):
-        if not in_method and isinstance(node, ast.ExecuteStatement):
+        if isinstance(node, ast.ExecuteStatement):
             fail("dynamic_execute", "Dynamic execution is not supported", node.span)
-        if isinstance(node, ast.RaiseStatement) and isinstance(
-            node.Parameters, ast.RaiseCallParameters
-        ):
-            span = invalid_raise_continuation(node.Parameters)
-            if span is not None:
-                fail(
-                    "raise_continuation",
-                    "Multi-argument raise cannot have a continuation",
-                    span,
-                )
 
 
 def _collect_body_bindings(
@@ -348,6 +403,7 @@ def _register_method(
     first_method_spans: dict[str, SourceSpan],
     fail: ReportError,
 ) -> set[str]:
+    """Remember the first declaration for diagnostics and collect this method's locals."""
     name = cast(str, decl.Name)
     key = name.casefold()
     span = parsed.identifier_span(decl.span, name)
@@ -384,6 +440,12 @@ def _collect_scopes(
 
 
 def analyze_cell(parsed: ParsedCell) -> CellAnalysis | CompilationDiagnostic:
+    """Collect bindings before resolving uses, then return facts or one error.
+
+    A later R = 1 in the body makes even an earlier R.M() refer to the
+    notebook variable. Each method has its own scope. Check all parts so
+    the earliest offending span wins regardless of which pass found it.
+    """
     from onec_runtime.bsl.language import generated_semantic_parser as ast
 
     errors: list[CompilationDiagnostic] = []
@@ -412,7 +474,8 @@ def analyze_cell(parsed: ParsedCell) -> CellAnalysis | CompilationDiagnostic:
         root = cast(ast.MethodBody, decl.Body).Code if decl is not None else part.node
         in_method = decl is not None
         scope = method_scopes[part.ordinal] if in_method else body_names
-        _check_statements(root, fail, in_method=in_method)
+        if not in_method:
+            _check_body_statements(root, fail)
         records = []
         for use in _resolve_accesses(root, scope, in_method=in_method):
             if _check_access(parsed, use, writes, fail, in_method=in_method):

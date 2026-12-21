@@ -23,6 +23,13 @@ def source_sha256(text: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class SourceRef:
+    """Identify one source revision without retaining its text.
+
+    `kind` distinguishes cells and modules. The owner assigns `unit_id`
+    to the logical source and `revision` to a version of it. `source_sha256`
+    covers the exact UTF-8 text, including its original line endings.
+    """
+
     kind: SourceUnitKind
     unit_id: str = field(repr=False)
     revision: int
@@ -41,6 +48,8 @@ class SourceRef:
 
 @dataclass(frozen=True, slots=True)
 class OriginalSource:
+    """Pair a verified `ref` with the unmodified `text` used for author offsets."""
+
     ref: SourceRef
     text: str = field(repr=False)
 
