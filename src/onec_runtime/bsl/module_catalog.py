@@ -253,6 +253,43 @@ class SessionCommonModuleCatalog:
             self._snapshot = candidate
             return candidate
 
+    def observe_worker_names(
+        self, candidates: Iterable[str], required: Iterable[str], temporary: Iterable[str],
+    ) -> CommonModuleCatalogSnapshot:
+        """Refresh only the names requested by this preparation.
+
+        A previously absent or filtered descriptor cannot establish that a
+        temporary name is free. Check occupancy before filtering by scope.
+        """
+        with self._lock:
+            current = self.ensure_initialized()
+            index = self._enumerate_path_index()
+            if any(name.casefold() in index for name in temporary):
+                raise ProtocolError("temporary module name is occupied")
+            mandatory = {name.casefold() for name in required}
+            requested = mandatory | {name.casefold() for name in candidates}
+            descriptors = {item.canonical_name.casefold(): item for item in current.modules}
+            observed = {}
+            for key in sorted(requested):
+                path = index.get(key)
+                descriptor = self._read_descriptor(path) if path is not None else None
+                if descriptor is None:
+                    if key in mandatory or key in descriptors:
+                        raise ProtocolError("required module is unavailable")
+                else:
+                    descriptors[key] = descriptor
+                if path is not None:
+                    observed[key] = descriptor
+            self._path_index = index
+            self._resolved.update(observed)
+            if tuple(descriptors.values()) == current.modules:
+                return current
+            self._snapshot = CommonModuleCatalogSnapshot.create(
+                profile=current.profile, preprocessor_profile=current.preprocessor_profile,
+                revision=current.revision + 1, modules=descriptors.values(),
+            )
+            return self._snapshot
+
     def _enumerate_path_index(self) -> dict[str, Path]:
         index: dict[str, Path] = {}
         selected = tuple(self._layout.metadata_candidates("CommonModules"))

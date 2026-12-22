@@ -8,6 +8,7 @@ from onec_runtime.bsl.compilation.cell.compiled_cell import MethodDecl
 
 from .composition import SelectedModule, WorkerComposition, compose, replace_modules
 from .generation import Confirmation, Pin, ReleasePlan, WorkerGeneration, WorkerSnapshot
+from .metadata import MetadataSnapshot
 from .methods import MethodDelta, merge_methods
 
 
@@ -41,6 +42,12 @@ class WorkerCatalog:
         self._release: ReleasePlan | None = None
         self._handle: object | None = None
         self._api_pin: Pin | None = None
+        self._metadata: MetadataSnapshot | None = None
+
+    def accept_metadata(self, facts: MetadataSnapshot) -> None:
+        if self._metadata is not None and not facts.extends(self._metadata):
+            raise CatalogError("configuration changed within session")
+        self._metadata = facts
 
     def status(self) -> CatalogStatus:
         active = self._current.generation
