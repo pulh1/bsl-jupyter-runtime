@@ -53,10 +53,10 @@ def test_loads_strict_grammar_and_parses_capture_cell_and_procedure_module() -> 
         ),
         "Модуль",
     )
-    assert target.manifest.grammar_source_sha256 == sha256(
+    assert development.manifest.grammar_source_sha256 == sha256(
         COMBINED_GRAMMAR.read_bytes()
     ).hexdigest()
-    assert target.manifest.parsergen_package_sha256 == (
+    assert development.manifest.parsergen_package_sha256 == (
         "590134de58b97de2591db3238c67b2ecee9732bc1e444e3e63fe997995d105c6"
     )
     assert development.generated_source is not None

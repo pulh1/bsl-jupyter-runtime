@@ -1027,6 +1027,26 @@ def test_implementation_identity_versions_the_hardened_output_and_checkpoint() -
     assert "python_executable" not in identity
 
 
+@pytest.mark.parametrize(
+    "relative",
+    ["src/onec_runtime_build/parser_artifact_identity.py", "grammar/bsl-server-strict.manifest.json"],
+)
+def test_implementation_identity_includes_build_provenance(relative, monkeypatch) -> None:
+    path = Path(__file__).resolve().parents[2] / relative
+    original = benchmark_implementation_identity()
+    read_bytes = Path.read_bytes
+
+    def with_trailing_newline(self):
+        content = read_bytes(self)
+        return content + b"\n" if self == path else content
+
+    monkeypatch.setattr(Path, "read_bytes", with_trailing_newline)
+    changed = benchmark_implementation_identity()
+    assert changed["implementation_sha256"] != original["implementation_sha256"]
+    assert changed["active_parser_identity_sha256"] == original["active_parser_identity_sha256"]
+    assert changed["parsergen_package_sha256"] == original["parsergen_package_sha256"]
+
+
 def test_measured_inventory_hashes_the_actual_utf8_unit_text() -> None:
     units = (
         SimpleNamespace(

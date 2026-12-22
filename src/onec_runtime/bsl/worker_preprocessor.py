@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from onec_runtime.bsl.language.lexer import Token
-from onec_runtime.bsl.language.parser_target import BslParseError
+from onec_runtime.bsl.language.parser_target import BslParseError, directive_tokens
 from onec_runtime.bsl.source.coordinates import LineIndex
 
 
@@ -178,11 +178,8 @@ def select_server_effective_tokens(
         line = lines.line_range(lines.offset_to_line_column(token.start)[0])
         if source[line.start : token.start].strip():
             raise _error(token, "preprocessor directive must start its line", "invalid_directive")
-        next_index = index + 1
-        while next_index < len(tokens) and tokens[next_index].start < line.end:
-            next_index += 1
-        directive = tokens[index:next_index]
-        index = next_index
+        directive = directive_tokens(tokens, index, line.end, error_type=WorkerPreprocessorError)
+        index += len(directive)
         if len(directive) < 2:
             raise _error(token, "empty preprocessor directive", "invalid_directive")
         kind = directive[1].type

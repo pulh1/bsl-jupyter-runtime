@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from onec_runtime.bsl.full_ast_worker_projection import (
-    ParsedModuleModel, full_ast_parser_identity, parse_full_ast_module,
+    ParsedModuleModel, parse_full_ast_module,
 )
 from onec_runtime.bsl.module_catalog import (
     CommonModuleCatalogSnapshot, SessionCommonModuleCatalog,
@@ -106,12 +106,10 @@ def resolve_worker_module_catalog(
         None if previous is None else previous.get(unit.logical_name.casefold())
         for unit in units
     )
-    parser_identity = full_ast_parser_identity() if previous else None
     models = tuple(
         entry.model
         if entry is not None
         and entry.model.source_sha256 == unit.mapped_source.artifact.source_sha256
-        and entry.model.parser_identity == parser_identity
         else parse_full_ast_module(unit.mapped_source.text, profiler=profiler)
         for unit, entry in zip(units, retained, strict=True)
     )

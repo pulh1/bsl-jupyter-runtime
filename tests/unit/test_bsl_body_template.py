@@ -1,5 +1,3 @@
-from dataclasses import replace
-
 import pytest
 
 from onec_runtime.bsl.compilation.cell.compiled_cell import (
@@ -104,13 +102,19 @@ def test_call_path_requires_an_immutable_sequence_of_nonempty_names(path):
         CallPlaceholder(path, SourceSpan(0, 3))
 
 
-@pytest.mark.parametrize("path", [("X", "F"), ("R", "Y"), ("R",)])
-def test_call_path_matches_the_original_spelling_at_both_ends(path):
-    template = body("R // comment\r\n . F();")
-    (slot,) = template.placeholders
-    assert slot.path == ("R", "F")
-    with pytest.raises(ValueError):
-        replace(template, placeholders=(replace(slot, path=path),))
+def test_emission_uses_complete_call_path_and_skips_names_in_comments_and_strings():
+    source = 'R // S\r\n . B.F("R.B", AA);'
+    result = body(source)
+    assert result.template.text == source
+    assert result.placeholders == (
+        CallPlaceholder(("R", "B", "F"), SourceSpan(0, 14)),
+        FreeRootPlaceholder("AA", SourceSpan(22, 24)),
+    )
+
+
+def test_assignment_prefix_uses_the_operator_between_target_and_expression():
+    template = body("X // =\r\n = F(A = B);")
+    assert template.template.text == '__Jupyter1C_Переменные.Вставить("X", F(A = B));'
 
 
 def test_lexical_receiver_never_becomes_call_placeholder():

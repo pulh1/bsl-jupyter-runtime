@@ -305,8 +305,6 @@ def project_full_ast_module(
     source: str,
     root: object,
     tokens: tuple[Token, ...],
-    *,
-    parser_identity: tuple[str, str],
 ) -> ParsedModuleModel:
     """Project Worker and shared syntax facts without retaining AST or tokens."""
     if not isinstance(root, generated.Module):
@@ -333,7 +331,6 @@ def project_full_ast_module(
     lines = LineIndex(source)
     syntax_index = ModuleSyntaxIndex(
         source_sha256=source_sha256(source),
-        parser_identity=parser_identity,
         methods=tuple(
             MethodSyntaxInfo(
                 name=str(method.Declaration.Name),
@@ -353,21 +350,8 @@ def project_full_ast_module(
         methods=tuple(
             _project_method(method, tokens, token_starts) for method in methods
         ),
-        parser_identity=parser_identity,
         syntax_index=syntax_index,
     )
-
-
-def _target_parser_identity(target: PythonParserTarget) -> tuple[str, str]:
-    package_sha256 = target.manifest.parsergen_package_sha256
-    if package_sha256 is None:
-        raise RuntimeError("full AST parser package identity is unavailable")
-    return target.manifest.identity_sha256, package_sha256
-
-
-def full_ast_parser_identity() -> tuple[str, str]:
-    """Return provenance embedded in the committed full-AST parser artifact."""
-    return _target_parser_identity(PythonParserTarget.from_generated())
 
 
 def parse_full_ast_module(
@@ -379,7 +363,6 @@ def parse_full_ast_module(
     tokens = tuple(tokenize(source))
     effective = select_server_effective_tokens(source, tokens)
     target = PythonParserTarget.from_generated()
-    parser_identity = _target_parser_identity(target)
 
     def parse_root() -> object:
         return target.parse_tokens_ast(effective, "Модуль")
@@ -395,14 +378,12 @@ def parse_full_ast_module(
             source,
             root,
             effective,
-            parser_identity=parser_identity,
         )
 
     return extract() if profiler is None else profiler.measure("ast_model_extract", extract)
 
 
 __all__ = [
-    "full_ast_parser_identity",
     "parse_full_ast_module",
     "project_full_ast_module",
 ]

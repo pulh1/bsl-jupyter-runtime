@@ -63,8 +63,8 @@ def main() -> None:
         {
             "status": "PASS",
             "grammar": str(args.grammar.resolve()),
-            "grammar_source_sha256": target.manifest.grammar_source_sha256,
-            "parser_identity_sha256": target.manifest.identity_sha256,
+            "grammar_source_sha256": development.manifest.grammar_source_sha256,
+            "parser_identity_sha256": development.manifest.identity_sha256,
             "lookahead": development.manifest.lookahead,
             "entrypoint": entrypoint,
             "validation_warnings": development.validation_warnings,

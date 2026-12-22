@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import IntFlag
-import re
 
 from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.language.module_syntax import ModuleSyntaxIndex
@@ -97,7 +96,6 @@ class ParsedModuleModel:
     module_variables: tuple[str, ...]
     module_bare_names: tuple[BareName, ...]
     methods: tuple[ParsedMethodModel, ...]
-    parser_identity: tuple[str, str] = field(compare=False, repr=False)
     syntax_index: ModuleSyntaxIndex | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -119,22 +117,11 @@ class ParsedModuleModel:
             isinstance(item, ParsedMethodModel) for item in self.methods
         ):
             raise TypeError("methods must be a tuple of ParsedMethodModel")
-        if (
-            type(self.parser_identity) is not tuple
-            or len(self.parser_identity) != 2
-            or any(
-                type(value) is not str
-                or re.fullmatch(r"[0-9a-f]{64}", value) is None
-                for value in self.parser_identity
-            )
-        ):
-            raise ValueError("parser_identity must contain two SHA-256 values")
         if self.syntax_index is not None and (
             type(self.syntax_index) is not ModuleSyntaxIndex
             or self.syntax_index.source_sha256 != self.source_sha256
-            or self.syntax_index.parser_identity != self.parser_identity
         ):
-            raise ValueError("syntax_index must match the model source and parser identity")
+            raise ValueError("syntax_index must match the model source")
 
 
 __all__ = [

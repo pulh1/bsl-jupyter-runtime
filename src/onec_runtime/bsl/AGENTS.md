@@ -14,7 +14,7 @@ Keep the module graph acyclic, including local and type-only imports.
 | `source/coordinates.py` | Spans, directed boundaries, physical lines and offsets | No project modules |
 | `source/artifacts.py` | Source identity, revision, digest and exact original text | `source.coordinates` |
 | `source/mapping.py` | Segments, maps, hits, projections, builder and mapped text | `source.coordinates` |
-| `language/` | Lexer, generated grammar, access syntax, verified parser target and module syntax | `source` |
+| `language/` | Lexer, generated grammar, access syntax, parser cursor, entrypoint dispatch and module syntax | `source` |
 | `compilation/cell/` | Cell syntax, lexical ownership, emission and static results | `language`, `source` |
 
 Import the owning module directly. Keep package initializers lightweight. The
@@ -28,6 +28,25 @@ Session state, binding against live names, Worker placement and generations,
 platform diagnostics, RDBG and clients stay outside the static packages.
 Keep test helpers in `tests/` and parser generation in `src/onec_runtime_build/`
 and `tools/`.
+
+## Invariant ownership
+
+Apply the repository architecture rules to each pipeline stage. Keep one
+owner for each guarantee and test the handoffs with real compiler output.
+
+| Owner | Guarantee |
+| --- | --- |
+| Parser build tools | Entrypoint pairs are valid and unique. Runtime dispatch handles unknown requested productions. |
+| Lexer and grammar | Identifier spelling and syntactic shape of accesses. |
+| Cell semantics | Lexical ownership, unique method declarations, deduplicated frame writes and call heads. |
+| Emission | Each placeholder names the intended root or complete call head and records its actual template offsets. |
+| Source transform builder | Each copy emits the exact input slice. |
+| Source map | Segment coverage, coordinate bounds and valid projections. Composition checks adjacent lengths. |
+| Compiled artifacts | Shared original revision, matching map lengths, immutable collections, ordered nonempty disjoint slots within the template and consistent frame requirements. |
+
+Keep tokens and AST nodes out of result constructors. A downstream artifact
+should not reparse slots, compare every copied character or repeat symbol
+resolution. Test those properties by compiling representative BSL.
 
 ## Contracts to preserve
 
@@ -47,14 +66,22 @@ and `tools/`.
 - The LL(2) grammar validates the end of each simple statement. Read expression
   and statement accesses through `language/access.py`. Only a direct name write
   introduces a binding. Member names never introduce independent root reads.
+- A runtime process uses one packaged BSL parser build throughout its lifetime.
+  Worker reload changes module sources. Changing the parser requires a new
+  process. Keep the build identity, manifest and generated file digest in build
+  tooling. Runtime dispatch uses the generated entrypoint pairs. Reuse module
+  syntax only for the same source text and compatible preprocessing mode.
+  Source resolution and frame grouping belong to CAPTURE.
 - Parse a cell once with an independent parser cursor. Resolve lexical ownership
   across the whole scope before emission. Leave session-dependent choices in
   the body template as placeholders.
-- `compiled_cell.py` owns the result types. `compiler.py` translates lexer and
-  parser errors. `semantics.py` reports violations at their source spans.
-  Both the body template and each `MethodDecl.executable` map to the complete
-  original cell, including after method extraction and newline normalization.
-  Worker assembly places these executable methods separately.
+- `compiled_cell.py` owns the structural invariants of the result types.
+  `BodyTemplate.source` and every `MethodDecl.source` share the exact
+  `CompiledCell.visible` instance. Their maps address that entire revision,
+  including after method extraction and newline normalization.
+  `compiler.py` translates lexer and parser errors. `semantics.py` reports
+  violations at their source spans. Worker assembly places executable
+  methods separately.
 
 ## Verification
 
@@ -66,7 +93,7 @@ Run these from the repository root. Start with the affected group.
 - Language and packaging — `uv run python -m pytest tests/unit/test_bsl_combined_grammar.py tests/unit/test_bsl_parser_regressions.py tests/unit/test_bsl_generated_packaging.py tests/unit/test_module_syntax.py -q`
 
 Regenerate the parser only with `uv run python tools/generate_bsl_semantic_parser.py --write`.
-Verify it with `uv run python tools/generate_bsl_semantic_parser.py --check`.
+Verify both generated code and `grammar/bsl-server-strict.manifest.json` with `uv run python tools/generate_bsl_semantic_parser.py --check`.
 Use the pinned parser generator under `tests/fixtures/parsergen` by default.
 
 When a layer changes, update this table and the dependency tests together.

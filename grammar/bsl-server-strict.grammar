@@ -197,12 +197,15 @@
     @RaiseStatement -= ВЫЗВАТЬИСКЛЮЧЕНИЕ
     Parameters = <ПараметрыВызватьИсключение>?
 
-// A top-level comma commits to an argument list. A grouped expression
-// can continue with operators, as in (F(A,B)) + X, but not with a postfix.
+// Only a single grouped expression can continue with operators, as in
+// (F(A,B)) + X. Empty parentheses and top-level commas end in a call.
 <ПараметрыВызватьИсключение> ::=
-      @RaiseCallParameters -= '(' First = <Выражение>?
-        ( -= ')' Tail = <ХвостВыраженияПослеПервичного>
-        | (-= ',' Rest += <Аргумент>)+ -= ')'
+      @RaiseCallParameters -= '('
+        ( First = <Выражение>
+          ( -= ')' Tail = <ХвостВыраженияПослеПервичного>
+          | (-= ',' Rest += <Аргумент>)+ -= ')'
+          )
+        | (-= ',' Rest += <Аргумент>)* -= ')'
         )
     | <ВыражениеБезНачальнойСкобки>
 

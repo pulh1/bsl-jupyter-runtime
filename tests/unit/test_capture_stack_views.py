@@ -7,7 +7,6 @@ from uuid import UUID
 import pytest
 
 from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
-from onec_runtime.bsl.language.module_syntax import ModuleIdentity
 from onec_runtime.capture_source import SourceVersionRef
 from onec_runtime.errors import (
     ProtocolError,
@@ -22,7 +21,6 @@ from onec_runtime.rdbg.models import (
 SOURCE = "Procedure RunFixture(Arg)\nX = 1;\nEndProcedure"
 TARGET = TargetId(UUID(int=1), "private-alias")
 LOCATION = ModuleLocation("ConfigModule", "file:///private/secret.bsl", UUID(int=2), UUID(int=3), 2)
-IDENTITY = ModuleIdentity("opaque", "worker", "common", "fixture", "Module")
 
 
 def api():
@@ -51,7 +49,7 @@ def setup_stack(*, sources=None, runtime=(), parser=None, clock=None,
     resolutions = []
     if sources is None:
         pin = SourceVersionRef.worker(artifact_id="private-artifact", generation=1, source_text=SOURCE)
-        sources = {n: module.ResolvedFrameSource("Common.RunFixture", 2, IDENTITY, pin) for n in range(6)}
+        sources = {n: module.ResolvedFrameSource("Common.RunFixture", 2, pin) for n in range(6)}
 
     def resolve(frames):
         resolutions.append(frames)
@@ -78,7 +76,7 @@ def forbidden(*args, **kwargs):
 def test_frame_method_enrichment_keeps_cr_directives_on_their_own_lines():
     source = "#Область А\rПроцедура P(A)\rКонецПроцедуры\r#КонецОбласти"
     pin = SourceVersionRef.worker(artifact_id="fixture", generation=1, source_text=source)
-    resolved = api().ResolvedFrameSource("Common.Module", 2, IDENTITY, pin)
+    resolved = api().ResolvedFrameSource("Common.Module", 2, pin)
     adapter, _, _ = setup_stack(sources={0: resolved})
 
     frame = adapter.stack[0].with_method()
@@ -98,7 +96,7 @@ def test_frame_method_enrichment_degrades_on_parser_recursion_limit(condition):
         expression = "(" * depth + "Arg" + ")" * depth
         source = SOURCE.replace("X = 1", f"X = {expression}")
     pin = SourceVersionRef.worker(artifact_id="fixture", generation=1, source_text=source)
-    resolved = api().ResolvedFrameSource("Common.Module", 2, IDENTITY, pin)
+    resolved = api().ResolvedFrameSource("Common.Module", 2, pin)
     adapter, _, _ = setup_stack(sources={0: resolved}, max_source_bytes=len(source.encode()))
 
     frame = adapter.stack[0].with_method()
@@ -294,6 +292,35 @@ def test_nonempty_unit_step_slices_advance_visible_cursor_then_end(step):
     assert last.next_cursor is None and last.total == 2
 
 
+def test_enrichment_rejects_a_signature_from_another_text():
+    other = parse_full_ast_module(SOURCE.replace("Arg", "WrongParameter"))
+    adapter, _, _ = setup_stack(parser=lambda text: other)
+    frame = adapter.stack[0].with_method()
+
+    assert frame.method is None
+    assert frame.method_status == "unavailable"
+    assert frame.method_reason == "syntax_version_unavailable"
+
+
+def test_enrichment_creates_one_cursor_per_distinct_source_version(monkeypatch):
+    from onec_runtime.bsl.language.parser_target import PythonParserTarget
+
+    create = PythonParserTarget.from_generated
+    cursors = []
+
+    def create_cursor():
+        target = create()
+        cursors.append(target.generated_parser)
+        return target
+
+    monkeypatch.setattr(PythonParserTarget, "from_generated", staticmethod(create_cursor))
+    adapter, _, _ = setup_stack()
+    frames = adapter.stack[:4].with_methods().frames
+
+    assert all(frame.method.name == "RunFixture" for frame in frames)
+    assert len(cursors) == 1
+
+
 def test_enrichment_groups_frames_by_version_only_within_one_request():
     calls = []
 
@@ -327,9 +354,9 @@ def test_enrichment_keeps_interleaved_worker_generations_and_frame_order():
     old = SourceVersionRef.worker(artifact_id="old", generation=1, source_text=old_text)
     new = SourceVersionRef.worker(artifact_id="new", generation=2, source_text=new_text)
     sources = {
-        0: api().ResolvedFrameSource("Common.Module", 1, IDENTITY, old),
-        1: api().ResolvedFrameSource("Common.Module", 1, IDENTITY, new),
-        2: api().ResolvedFrameSource("Common.Module", 3, IDENTITY, old),
+        0: api().ResolvedFrameSource("Common.Module", 1, old),
+        1: api().ResolvedFrameSource("Common.Module", 1, new),
+        2: api().ResolvedFrameSource("Common.Module", 3, old),
     }
     calls = []
 
@@ -346,12 +373,33 @@ def test_enrichment_keeps_interleaved_worker_generations_and_frame_order():
     assert calls == [old_text, new_text]
 
 
+def test_enrichment_distinguishes_versions_even_when_the_worker_text_matches():
+    sources = {
+        level: api().ResolvedFrameSource(
+            f"Common.Module{level}", 2,
+            SourceVersionRef.worker(artifact_id="fixture", generation=generation, source_text=SOURCE),
+        )
+        for level, generation in enumerate((1, 2, 1))
+    }
+    calls = []
+
+    def parse(text):
+        calls.append(text)
+        return parse_full_ast_module(text)
+
+    adapter, _, _ = setup_stack(sources=sources, parser=parse)
+    frames = adapter.stack[:3].with_methods().frames
+    assert [frame.source for frame in frames] == [f"Common.Module{i}" for i in range(3)]
+    assert all(frame.method.name == "RunFixture" for frame in frames)
+    assert calls == [SOURCE, SOURCE]
+
+
 def test_missing_method_on_one_line_does_not_hide_other_frames_of_the_same_module():
     version = SourceVersionRef.worker(
         artifact_id="fixture", generation=1, source_text="// outside\n" + SOURCE
     )
     sources = {
-        level: api().ResolvedFrameSource("Common.Module", line, IDENTITY, version)
+        level: api().ResolvedFrameSource("Common.Module", line, version)
         for level, line in enumerate((1, 3))
     }
     adapter, _, _ = setup_stack(sources=sources)
@@ -380,7 +428,7 @@ def test_display_bounds_a_large_method_signature():
     large = "P" * 900
     source = f"Procedure {large}()\nEndProcedure"
     pin = SourceVersionRef.worker(artifact_id="artifact", generation=1, source_text=source)
-    sources = {0: api().ResolvedFrameSource("Common.Module", 1, IDENTITY, pin)}
+    sources = {0: api().ResolvedFrameSource("Common.Module", 1, pin)}
     adapter, _, _ = setup_stack(sources=sources, max_source_bytes=2000)
     frame = adapter.stack[0].with_method()
     assert frame.method.name == large
@@ -393,7 +441,7 @@ def export_sources(tmp_path, texts):
         path = tmp_path / f"module{level}.bsl"
         path.write_text(text, encoding="utf-8-sig")
         result[level] = api().ResolvedFrameSource(
-            f"Common.Module{level}", 2, replace(IDENTITY, object_id=f"module{level}"),
+            f"Common.Module{level}", 2,
             SourceVersionRef.trusted_export(path),
         )
     return result
@@ -507,7 +555,7 @@ def test_unparseable_and_ambiguous_lines_fall_back_without_claiming_a_method(tmp
     assert all(frame.method is None for frame in result.frames)
 
 
-def test_configuration_resolver_builds_stable_private_binding_namespaces():
+def test_configuration_resolver_keeps_base_and_extension_versions_distinct():
     from onec_runtime.capture_source import CaptureSourceCatalog, CaptureSourceConfig
     from onec_runtime.kernel import COMMON_MODULE_PROPERTY_ID
     root = Path(__file__).parents[1] / "fixtures" / "onec" / "capture_sources"
@@ -520,9 +568,9 @@ def test_configuration_resolver_builds_stable_private_binding_namespaces():
         location, module_type="ExtensionModule", extension_name="Дополнение")))
     first = resolver(frames)
     second = resolver(frames)
-    assert first[0].identity == second[0].identity
-    assert first[0].identity != first[1].identity
-    assert first[0].identity.namespace != first[1].identity.namespace
-    assert str(root) not in first[0].identity.namespace
+    assert first[0].version == second[0].version
+    assert first[1].version == second[1].version
+    assert first[0].version != first[1].version
+    assert str(root) not in repr(first)
     assert first[0].source == "ОбщийМодуль.Общий.Модуль"
     assert first[0].version.source_status == "trusted_export"

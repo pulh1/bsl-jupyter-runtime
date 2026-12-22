@@ -9,16 +9,16 @@ import sys
 from typing import Any
 
 from onec_runtime.bsl.language.lexer import Token
-from onec_runtime.bsl.language.parser_artifact_identity import (
-    ParserArtifactManifest,
-    build_parser_artifact_manifest,
-    parsergen_package_sha256,
-)
 from onec_runtime.bsl.language.parser_target import (
     BslParseError,
     PythonParserTarget,
 )
 from onec_runtime.bsl.source.coordinates import SourceSpan
+from onec_runtime_build.parser_artifact_identity import (
+    ParserArtifactManifest,
+    build_parser_artifact_manifest,
+    parsergen_package_sha256,
+)
 
 
 BSL_ENTRYPOINTS = {
@@ -60,7 +60,7 @@ class DevelopmentParserTarget:
         return PythonParserTarget(
             namespace["GeneratedParser"],
             namespace["GeneratedParseError"],
-            self.manifest,
+            entrypoints=self.manifest.entrypoints,
         )
 
     def parse_tokens_interpreted(

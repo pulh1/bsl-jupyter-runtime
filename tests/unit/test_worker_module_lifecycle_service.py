@@ -48,7 +48,6 @@ from test_worker_universe import (
 
 
 def test_pure_module_preparer_builds_validated_artifacts_without_rdbg(tmp_path) -> None:
-    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import (
         WorkerModuleArtifactPreparer,
     )
@@ -56,9 +55,7 @@ def test_pure_module_preparer_builds_validated_artifacts_without_rdbg(tmp_path) 
 
     unit = _lowered()[0].analysis.unit
     builder = _builder(tmp_path)[0]
-    preparer = WorkerModuleArtifactPreparer(
-        PythonParserTarget.from_generated(), builder,
-    )
+    preparer = WorkerModuleArtifactPreparer(builder)
 
     resolution = resolve_worker_module_catalog(CATALOG, (unit,))
     artifacts = preparer((unit,), resolution, None)
@@ -197,7 +194,6 @@ def test_lazy_catalog_resolves_parsed_bare_names_and_required_module(tmp_path) -
 
 
 def test_lazy_catalog_passes_one_parsed_model_into_artifact_preparation(tmp_path) -> None:
-    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import WorkerModuleArtifactPreparer
 
     _add_common_module(tmp_path, "МодульА")
@@ -210,9 +206,7 @@ def test_lazy_catalog_passes_one_parsed_model_into_artifact_preparation(tmp_path
         SessionCommonModuleCatalog(tmp_path, profile="server-test"),
         (unit,), profiler=profiler,
     )
-    preparer = WorkerModuleArtifactPreparer(
-        PythonParserTarget.from_generated(), _builder(tmp_path)[0],
-    )
+    preparer = WorkerModuleArtifactPreparer(_builder(tmp_path)[0])
 
     artifacts = preparer((unit,), resolution, profiler)
 
@@ -252,7 +246,6 @@ def test_lazy_catalog_uses_retained_units_before_next_publication(tmp_path) -> N
 def test_catalog_growth_preserves_retained_local_binding_and_reuses_its_artifact(
     tmp_path,
 ) -> None:
-    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import WorkerModuleArtifactPreparer
 
     first = _source_unit(
@@ -281,9 +274,7 @@ def test_catalog_growth_preserves_retained_local_binding_and_reuses_its_artifact
         HeartbeatSession(), RouteToken("worker-test", 1, 0, "main"),
     )
     publisher = Publisher()
-    preparer = WorkerModuleArtifactPreparer(
-        PythonParserTarget.from_generated(), _builder(tmp_path)[0],
-    )
+    preparer = WorkerModuleArtifactPreparer(_builder(tmp_path)[0])
     service = WorkerModuleLifecycleService(
         arbiter, publisher, prepare_artifacts=preparer,
         route_provider=lambda: MainPausedWorkerRoute(TARGET),
@@ -309,7 +300,6 @@ def test_catalog_growth_preserves_retained_local_binding_and_reuses_its_artifact
 def test_nonmonotonic_catalog_is_rejected_before_candidate_dependency_analysis(
     tmp_path,
 ) -> None:
-    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import WorkerModuleArtifactPreparer
 
     unit = _source_unit(
@@ -334,9 +324,7 @@ def test_nonmonotonic_catalog_is_rejected_before_candidate_dependency_analysis(
     publisher = Publisher()
     service = WorkerModuleLifecycleService(
         arbiter, publisher,
-        prepare_artifacts=WorkerModuleArtifactPreparer(
-            PythonParserTarget.from_generated(), _builder(tmp_path)[0],
-        ),
+        prepare_artifacts=WorkerModuleArtifactPreparer(_builder(tmp_path)[0]),
         route_provider=lambda: MainPausedWorkerRoute(TARGET),
         require_mutation_boundary=lambda: None,
         worker_breakpoints_present=lambda: False,
@@ -355,7 +343,6 @@ def test_nonmonotonic_catalog_is_rejected_before_candidate_dependency_analysis(
 def test_failed_publication_keeps_only_confirmed_preparation_for_retry(
     tmp_path,
 ) -> None:
-    from onec_runtime.bsl.language.parser_target import PythonParserTarget
     from onec_runtime.execution.worker_module_lifecycle import WorkerModuleArtifactPreparer
 
     original = _source_unit(
@@ -376,9 +363,7 @@ def test_failed_publication_keeps_only_confirmed_preparation_for_retry(
     publisher = Publisher()
     service = WorkerModuleLifecycleService(
         arbiter, publisher,
-        prepare_artifacts=WorkerModuleArtifactPreparer(
-            PythonParserTarget.from_generated(), _builder(tmp_path)[0],
-        ),
+        prepare_artifacts=WorkerModuleArtifactPreparer(_builder(tmp_path)[0]),
         route_provider=lambda: MainPausedWorkerRoute(TARGET),
         require_mutation_boundary=lambda: None,
         worker_breakpoints_present=lambda: False,

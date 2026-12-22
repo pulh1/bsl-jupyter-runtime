@@ -43,6 +43,24 @@ def test_raw_module_preserves_offsets_and_tokens_with_indented_directives(eol):
     ]
 
 
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_raw_directive_cannot_consume_the_next_physical_line(eol):
+    prefix = '  #Использовать "Общий'
+    source = eol.join((prefix, "Процедура П() КонецПроцедуры", '//"', "Р();"))
+    with pytest.raises(BslParseError) as error:
+        parse_raw_module(source, PythonParserTarget.from_generated())
+    assert error.value.code == "invalid_directive"
+    assert error.value.span == SourceSpan(len(prefix), len(prefix))
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_raw_module_keeps_multiline_strings_outside_directives(eol):
+    literal = f'"Первая{eol}|Вторая"'
+    source = f'#Use "Lib"{eol}А = {literal};'
+    _, tokens = parse_raw_module(source, PythonParserTarget.from_generated())
+    assert [t.text for t in tokens if t.type == "STRING"] == ['"Lib"', literal]
+
+
 def test_raw_module_only_looks_up_line_positions_for_hash_tokens(monkeypatch):
     from onec_runtime.bsl.language import parser_target
 
@@ -370,6 +388,9 @@ def test_long_parts_and_method_tail():
         ("(Ф(А,Б))", ".Поле"),
         ("(А)", "[0]"),
         ("()", ".Поле"),
+        (" () ", "+ А"),
+        ("() ", ">= Б"),
+        ("() // хвост\r\n", "ИЛИ А"),
     ],
 )
 @pytest.mark.parametrize(
@@ -396,7 +417,7 @@ def test_raise_rejects_invalid_continuation_after_parentheses(
 def test_raise_distinguishes_empty_parentheses_from_omitted_argument_slots():
     parser = PythonParserTarget.from_generated()
     empty = parser.parse_tokens_ast(tokenize("Raise()"), "ОтдельнаяИнструкция").Parameters
-    assert empty.First is None and empty.Rest == ()
+    assert empty.First is None and empty.Rest == () and empty.Tail is None
 
     params = parser.parse_tokens_ast(
         tokenize("Raise(,A,,B,)"), "ОтдельнаяИнструкция"

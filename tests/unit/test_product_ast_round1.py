@@ -40,7 +40,6 @@ def test_parser_target_instances_do_not_share_generated_parser_state(
 ) -> None:
     second = parser_target.new_instance()
 
-    assert second.manifest is parser_target.manifest
     assert second.generated_parser is not parser_target.generated_parser
 
 

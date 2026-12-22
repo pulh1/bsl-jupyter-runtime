@@ -103,6 +103,14 @@ def test_static_bsl_dependencies() -> None:
             'import_module("..compilation.cell.compiler", __package__)',
         ),
         (
+            "language/parser_target",
+            "from onec_runtime_build.parser_artifact_identity import ParserArtifactManifest",
+        ),
+        (
+            "language/module_syntax",
+            "from onec_runtime.capture_source import SourceVersionRef",
+        ),
+        (
             "language/__init__",
             "from onec_runtime_build import parser_target_development",
         ),

@@ -157,6 +157,8 @@ def benchmark_reference(database_file_identity_sha256: str) -> dict[str, object]
 
 def benchmark_implementation_identity() -> dict[str, object]:
     """Bind a run to its schemas, generated parser and executed source bytes."""
+    from onec_runtime_build.parser_artifact_identity import BSL_MANIFEST, read_runtime_parser_manifest
+
     repository = Path(__file__).resolve().parents[1]
     integration_harness_paths = (
         repository / "integration/support/zup_sources.py",
@@ -168,6 +170,8 @@ def benchmark_implementation_identity() -> dict[str, object]:
                 *repository.joinpath("src", "onec_runtime").rglob("*.py"),
                 *repository.joinpath("grammar").glob("*.grammar"),
                 *repository.joinpath("grammar").glob("*.semantic"),
+                repository / "src/onec_runtime_build/parser_artifact_identity.py",
+                repository / BSL_MANIFEST,
                 *integration_harness_paths,
                 Path(__file__).resolve(),
             ),
@@ -206,9 +210,12 @@ def benchmark_implementation_identity() -> dict[str, object]:
             "benchmark interpreter identity is unavailable"
         ) from error
 
-    from onec_runtime.bsl.full_ast_worker_projection import full_ast_parser_identity
-
-    parser_identity, parsergen_package = full_ast_parser_identity()
+    try:
+        manifest = read_runtime_parser_manifest(repository)
+    except (OSError, ValueError) as error:
+        raise BenchmarkContractError("benchmark parser identity is unavailable") from error
+    if manifest.parsergen_package_sha256 is None:
+        raise BenchmarkContractError("benchmark parsergen identity is unavailable")
     schema_material = {
         "benchmark_schema": SCHEMA,
         "checkpoint_schema": CHECKPOINT_SCHEMA,
@@ -226,8 +233,8 @@ def benchmark_implementation_identity() -> dict[str, object]:
         "python_implementation": sys.implementation.name,
         "python_full_version": sys.version,
         "python_executable_sha256": sha256(python_payload).hexdigest(),
-        "active_parser_identity_sha256": parser_identity,
-        "parsergen_package_sha256": parsergen_package,
+        "active_parser_identity_sha256": manifest.identity_sha256,
+        "parsergen_package_sha256": manifest.parsergen_package_sha256,
     }
 
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -13,12 +12,14 @@ from hashlib import sha256
 import pytest
 
 from onec_runtime.bsl.language.lexer import tokenize
-from onec_runtime.bsl.language.parser_artifact_identity import (
+from onec_runtime.bsl.language.parser_target import PythonParserTarget
+from onec_runtime_build.parser_artifact_identity import (
     build_parser_artifact_manifest,
+    parser_build_record,
     parsergen_package_sha256,
+    read_runtime_parser_manifest,
     verify_parser_artifact_manifest,
 )
-from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime_build.parser_target_development import (
     build_combined_development_target,
     replace_generated_section,
@@ -35,7 +36,7 @@ COMBINED_GRAMMAR = WORKSPACE / "grammar" / "bsl-server-strict.grammar"
 FULL_ARTIFACT = (
     WORKSPACE / "src" / "onec_runtime" / "bsl" / "language" / "generated_semantic_parser.py"
 )
-COMMITTED_V2 = '"schema_version":2' in FULL_ARTIFACT.read_text(encoding="utf-8")
+MANIFEST = COMBINED_GRAMMAR.with_suffix(".manifest.json")
 
 
 @pytest.mark.skipif(
@@ -44,7 +45,7 @@ COMMITTED_V2 = '"schema_version":2' in FULL_ARTIFACT.read_text(encoding="utf-8")
 )
 def test_fresh_combined_parser_is_direct_and_runtime_only() -> None:
     """Break caught: the combined renderer must not retain a parser VM dependency."""
-    rendered = generator.render_generated_module(COMBINED_GRAMMAR).decode("utf-8")
+    rendered = generator.build_runtime_parser(COMBINED_GRAMMAR).rendered.decode("utf-8")
 
     assert 'PARSERGEN_BACKEND_ID = "python-semantic-direct-v1"' in rendered
     assert "from onec_runtime.bsl.source.coordinates import SourceSpan" in rendered
@@ -53,23 +54,17 @@ def test_fresh_combined_parser_is_direct_and_runtime_only() -> None:
     assert "class _Frame" not in rendered
 
 
-@pytest.mark.skipif(
-    not COMMITTED_V2,
-    reason="the schema-2 artifact is written after in-memory combined validation",
-)
 def test_committed_combined_parser_has_only_combined_provenance() -> None:
     """Break caught: the packaged parser must contain no split-generation residue."""
     text = FULL_ARTIFACT.read_text(encoding="utf-8")
     metadata = text.split("# </parsergen:artifact-metadata>", maxsplit=1)[0]
 
-    for name in (
-        "PARSER_ARTIFACT_MANIFEST_JSON",
+    assert metadata.count("PARSER_ENTRYPOINTS =") == 1
+    for forbidden in (
         "PARSER_IDENTITY_SHA256",
+        "PARSER_ARTIFACT_MANIFEST_JSON",
         "GRAMMAR_SOURCE_SHA256",
         "PARSERGEN_PACKAGE_SHA256",
-    ):
-        assert metadata.count(f"{name} =") == 1
-    for forbidden in (
         "SYNTAX_GRAMMAR_SHA256",
         "SEMANTIC_PROFILE_SHA256",
         "semantic_profile",
@@ -100,12 +95,10 @@ def test_parser_artifact_identity_binds_every_combined_codegen_input() -> None:
 
     assert manifest.schema_version == 2
     assert manifest.grammar_source_sha256 == sha256(b"combined\r\n").hexdigest()
-    assert "syntax_sha256" not in manifest.to_json()
-    assert "semantic_profile_sha256" not in manifest.to_json()
-    assert (
-        verify_parser_artifact_manifest(manifest.to_json()).identity_sha256
-        == manifest.identity_sha256
-    )
+    payload = json.loads(parser_build_record(manifest, b"output"))["manifest"]
+    assert "syntax_sha256" not in payload
+    assert "semantic_profile_sha256" not in payload
+    assert verify_parser_artifact_manifest(payload) == manifest
 
     baseline = {
         "backend_id": "python-semantic-direct-v1",
@@ -137,14 +130,14 @@ def test_parser_artifact_identity_binds_every_combined_codegen_input() -> None:
 def test_parser_artifact_manifest_rejects_schema_one_before_identity_checks() -> None:
     """Break caught: a split-input schema must never be accepted by schema 2 readers."""
     with pytest.raises(ValueError, match="^unsupported parser artifact manifest schema$"):
-        verify_parser_artifact_manifest('{"schema_version":1}')
+        verify_parser_artifact_manifest({"schema_version": 1})
 
 
-def _rehash(payload: dict) -> str:
+def _rehash(payload: dict) -> dict:
     payload.pop("identity_sha256")
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     payload["identity_sha256"] = sha256(encoded.encode()).hexdigest()
-    return json.dumps(payload)
+    return payload
 
 
 @pytest.mark.parametrize(
@@ -162,6 +155,7 @@ def _rehash(payload: dict) -> str:
         ("production_names", ["Модуль", 1]),
         ("entrypoints", []),
         ("entrypoints", ["ab"]),
+        ("entrypoints", [["module", ""]]),
         ("entrypoints", [["module", "Missing"]]),
         ("entrypoints", [["module", "Модуль"], ["module", "БлокНоутбука"]]),
         ("entrypoints", [["module", "Модуль"], ["expression", "Модуль"]]),
@@ -174,32 +168,29 @@ def _rehash(payload: dict) -> str:
     ],
 )
 def test_recomputed_digest_does_not_bypass_manifest_validation(field, value) -> None:
-    from onec_runtime.bsl.language import generated_semantic_parser as generated
-
-    payload = json.loads(generated.PARSER_ARTIFACT_MANIFEST_JSON)
+    payload = json.loads(MANIFEST.read_text(encoding="utf-8"))["manifest"]
     payload[field] = value
     with pytest.raises(ValueError):
         verify_parser_artifact_manifest(_rehash(payload))
 
 
-@pytest.mark.parametrize("raw", ["[]", "null", '{"schema_version":2}'])
-def test_invalid_manifest_structure_has_a_single_error_contract(raw: str) -> None:
+@pytest.mark.parametrize("raw", [[], None, {"schema_version": 2}])
+def test_invalid_manifest_structure_has_a_single_error_contract(raw: object) -> None:
     with pytest.raises(ValueError):
         verify_parser_artifact_manifest(raw)
 
 
-def test_manifest_round_trip_keeps_the_packaged_bytes_and_optional_package_hash() -> None:
-    from onec_runtime.bsl.language import generated_semantic_parser as generated
-
-    raw = generated.PARSER_ARTIFACT_MANIFEST_JSON
-    assert verify_parser_artifact_manifest(raw).to_json() == raw
-    payload = json.loads(raw)
+def test_manifest_round_trip_keeps_build_bytes_and_optional_package_hash() -> None:
+    raw = parser_build_record(read_runtime_parser_manifest(WORKSPACE), FULL_ARTIFACT.read_bytes())
+    assert raw == MANIFEST.read_bytes()
+    payload = json.loads(raw)["manifest"]
     payload["parsergen_package_sha256"] = None
     payload["optimizer_options"] = [["z", True], ["a", 2], ["b", "name"]]
     manifest = verify_parser_artifact_manifest(_rehash(payload))
     assert manifest.parsergen_package_sha256 is None
     assert manifest.optimizer_options == (("z", True), ("a", 2), ("b", "name"))
-    assert verify_parser_artifact_manifest(manifest.to_json()) == manifest
+    round_trip = json.loads(parser_build_record(manifest, b""))["manifest"]
+    assert verify_parser_artifact_manifest(round_trip) == manifest
 
 
 @pytest.mark.parametrize(
@@ -228,15 +219,6 @@ def test_manifest_builder_rejects_invalid_inputs(change: dict) -> None:
     }
     with pytest.raises(ValueError):
         build_parser_artifact_manifest(**(inputs | change))
-
-
-def test_direct_parser_target_rejects_ambiguous_production_dispatch() -> None:
-    from onec_runtime.bsl.language import generated_semantic_parser as generated
-
-    original = PythonParserTarget.from_generated().manifest
-    with pytest.raises(ValueError, match="entrypoint"):
-        ambiguous = replace(original, entrypoints=(("module", "Модуль"), ("expression", "Модуль")))
-        PythonParserTarget(generated.GeneratedParser, generated.GeneratedParseError, ambiguous)
 
 
 def test_missing_or_empty_parsergen_has_no_package_identity(tmp_path: Path) -> None:
@@ -289,86 +271,56 @@ def test_generator_replaces_exactly_one_marked_section() -> None:
         )
 
 
-@pytest.mark.skipif(
-    not COMMITTED_V2,
-    reason="the schema-2 artifact is written after in-memory combined validation",
-)
-def test_from_generated_verifies_the_embedded_schema_two_manifest() -> None:
-    """Break caught: the installed target must load its verified combined manifest."""
-    from onec_runtime.bsl.language import generated_semantic_parser
-
+def test_runtime_dispatch_and_build_identity_match_the_separate_manifest() -> None:
     target = PythonParserTarget.from_generated()
-    embedded = verify_parser_artifact_manifest(
-        generated_semantic_parser.PARSER_ARTIFACT_MANIFEST_JSON
-    )
+    manifest = read_runtime_parser_manifest(WORKSPACE)
 
-    assert target.manifest == embedded
-    assert target.manifest.schema_version == 2
-    assert target.manifest.grammar_source_sha256 == sha256(
-        COMBINED_GRAMMAR.read_bytes()
-    ).hexdigest()
+    assert not hasattr(target, "manifest")
+    assert not hasattr(target, "identity_sha256")
+    assert target.entrypoints == manifest.entrypoints
+    assert manifest.grammar_source_sha256 == sha256(COMBINED_GRAMMAR.read_bytes()).hexdigest()
 
 
-def test_from_generated_requires_an_embedded_manifest(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Break caught: an unmarked artifact must not bypass schema-2 verification."""
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [
+        ("PARSER_ENTRYPOINTS", (("different", "Модуль"),)),
+        ("PARSERGEN_BACKEND_ID", "different"),
+    ],
+)
+def test_build_tools_reject_a_manifest_from_another_parser(monkeypatch, name, other) -> None:
     from onec_runtime.bsl.language import generated_semantic_parser
 
-    monkeypatch.delattr(
-        generated_semantic_parser,
-        "PARSER_ARTIFACT_MANIFEST_JSON",
-    )
-
-    with pytest.raises(AttributeError, match="PARSER_ARTIFACT_MANIFEST_JSON"):
-        PythonParserTarget.from_generated()
+    monkeypatch.setattr(generated_semantic_parser, name, other)
+    with pytest.raises(ValueError, match="does not match"):
+        read_runtime_parser_manifest(WORKSPACE)
 
 
-def test_from_generated_rejects_an_invalid_embedded_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_tools_reject_stale_loaded_parser_after_workspace_update(monkeypatch):
+    from onec_runtime.bsl.language import generated_semantic_parser as generated
+
+    def stale_parse(self, tokens, entrypoint):
+        return "stale"
+
+    monkeypatch.setattr(generated.GeneratedParser, "parse", stale_parse)
+    with pytest.raises(ValueError, match="does not match"):
+        read_runtime_parser_manifest(WORKSPACE)
+
+
+def test_build_tools_reject_changed_parser_with_the_same_entrypoints(tmp_path, monkeypatch):
     from onec_runtime.bsl.language import generated_semantic_parser
 
-    embedded = generated_semantic_parser.PARSER_ARTIFACT_MANIFEST_JSON
-    manifest = verify_parser_artifact_manifest(embedded)
-    monkeypatch.setattr(
-        generated_semantic_parser,
-        "PARSER_ARTIFACT_MANIFEST_JSON",
-        embedded.replace(manifest.identity_sha256, "0" * 64),
-    )
-
-    with pytest.raises(ValueError, match="artifact identity is invalid"):
-        PythonParserTarget.from_generated()
+    changed = tmp_path / "generated_semantic_parser.py"
+    changed.write_bytes(FULL_ARTIFACT.read_bytes() + b"\n# drift\n")
+    monkeypatch.setattr(generated_semantic_parser, "__file__", str(changed))
+    with pytest.raises(ValueError, match="does not match"):
+        read_runtime_parser_manifest(WORKSPACE)
 
 
 @pytest.mark.skipif(
     not PARSERGEN_SRC,
     reason="ONEC_PARSERGEN_SRC is required for parsergen validation tests",
 )
-def test_generator_embeds_a_verified_consumer_manifest(tmp_path: Path) -> None:
-    """Break caught: a generated direct target must expose consumer provenance."""
-    grammar = tmp_path / "minimal.grammar"
-    grammar.write_text("#Name ::= ID\n<S> ::= @Named Name = #Name\n", encoding="utf-8")
-
-    rendered = generator.build_combined_generated_target(
-        grammar,
-        {"start": "S"},
-        artifact_label="minimal-full",
-        runtime_source_span=True,
-    ).rendered
-    namespace: dict[str, object] = {}
-    exec(rendered.decode("utf-8"), namespace)
-
-    manifest = verify_parser_artifact_manifest(
-        str(namespace["PARSER_ARTIFACT_MANIFEST_JSON"])
-    )
-    assert namespace["PARSERGEN_BACKEND_ID"] == "python-semantic-direct-v1"
-    assert namespace["PARSER_IDENTITY_SHA256"] == manifest.identity_sha256
-    assert namespace["GRAMMAR_SOURCE_SHA256"] == manifest.grammar_source_sha256
-    assert manifest.grammar_source_sha256 == sha256(grammar.read_bytes()).hexdigest()
-    metadata = rendered.split(b"# </parsergen:artifact-metadata>", maxsplit=1)[0]
-    assert b"SYNTAX_GRAMMAR_SHA256" not in metadata
-    assert b"SEMANTIC_PROFILE_SHA256" not in metadata
-
-
 def test_generator_renders_minimal_combined_semantic_grammar(tmp_path: Path) -> None:
     grammar = tmp_path / "minimal.grammar"
     grammar.write_text("#Name ::= ID\n<S> ::= @Named Name = #Name\n", encoding="utf-8")
@@ -382,13 +334,12 @@ def test_generator_renders_minimal_combined_semantic_grammar(tmp_path: Path) -> 
 
     text = rendered.decode("utf-8")
     assert "class Named:" in text
-    assert "GRAMMAR_SOURCE_SHA256" in text
-    assert "PARSER_IDENTITY_SHA256" in text
-    assert "PARSERGEN_PACKAGE_SHA256" in text
-    assert parsergen_package_sha256(Path(PARSERGEN_SRC))
+    assert "PARSER_ENTRYPOINTS" in text
+    assert "PARSER_IDENTITY_SHA256" not in text
+    assert "PARSER_ARTIFACT_MANIFEST_JSON" not in text
 
 
-def test_runtime_parser_dispatches_productions_from_the_artifact_manifest(
+def test_runtime_parser_dispatches_productions_from_the_generated_entrypoints(
     tmp_path: Path,
 ) -> None:
     grammar = tmp_path / "minimal.grammar"
@@ -401,11 +352,13 @@ def test_runtime_parser_dispatches_productions_from_the_artifact_manifest(
     )
     namespace: dict[str, object] = {}
     exec(artifact.rendered, namespace)
-    manifest = verify_parser_artifact_manifest(namespace["PARSER_ARTIFACT_MANIFEST_JSON"])
+    manifest = artifact.manifest
+    assert namespace["PARSER_ENTRYPOINTS"] == manifest.entrypoints
+    assert manifest.grammar_source_sha256 == sha256(grammar.read_bytes()).hexdigest()
     target = PythonParserTarget(
         namespace["GeneratedParser"],
         namespace["GeneratedParseError"],
-        manifest,
+        entrypoints=namespace["PARSER_ENTRYPOINTS"],
     )
 
     assert target.parse_tokens_ast(tokenize("Имя"), "S").Name == "Имя"
@@ -446,24 +399,37 @@ def test_development_build_rejects_an_invalid_entrypoint(tmp_path: Path) -> None
         )
 
 
+@pytest.mark.parametrize("name", ["bsl-server-strict.py", "bsl-server-strict.manifest.json"])
+def test_custom_output_cannot_overwrite_the_main_manifest(tmp_path, monkeypatch, capsys, name) -> None:
+    record = tmp_path / "grammar" / "bsl-server-strict.manifest.json"
+    record.parent.mkdir()
+    record.write_bytes(b"preserve")
+    output = record.parent / name
+    monkeypatch.setattr(generator, "BSL_MANIFEST", record)
+    monkeypatch.setattr(sys, "argv", ["generate", "--output", str(output), "--write"])
+    with pytest.raises(SystemExit) as error:
+        generator.main()
+    assert error.value.code == 2
+    assert "conflicts with the runtime parser manifest" in capsys.readouterr().err
+    assert record.read_bytes() == b"preserve"
+    assert list(record.parent.iterdir()) == [record]
+
+
 def test_fresh_generated_targets_have_independent_parser_instances() -> None:
     """A controller-local cursor must not leak into another controller."""
-    rendered = generator.render_generated_module(COMBINED_GRAMMAR)
+    rendered = generator.build_runtime_parser(COMBINED_GRAMMAR).rendered
     namespace: dict[str, object] = {}
     exec(rendered.decode("utf-8"), namespace)
-    manifest = verify_parser_artifact_manifest(
-        str(namespace["PARSER_ARTIFACT_MANIFEST_JSON"])
-    )
     first = PythonParserTarget(
         namespace["GeneratedParser"],  # type: ignore[arg-type]
         namespace["GeneratedParseError"],  # type: ignore[arg-type]
-        manifest,
+        entrypoints=namespace["PARSER_ENTRYPOINTS"],
     )
     second = first.new_instance()
 
     assert first.generated_parser is not second.generated_parser
     assert type(first.generated_parser) is type(second.generated_parser)
-    assert first.manifest is second.manifest is manifest
+    assert first.entrypoints is second.entrypoints
     assert first.parse_tokens_ast(tokenize("Результат = 1;"), "БлокНоутбука").Items[0].Head.Head.Name == "Результат"
 
 
@@ -476,14 +442,12 @@ def test_development_adapter_builds_a_schema_two_combined_target() -> None:
     development = build_combined_development_target(COMBINED_GRAMMAR, Path(PARSERGEN_SRC))
     target = development.generated_target()
 
-    assert target.manifest is development.manifest
-    assert target.manifest.schema_version == 2
-    assert target.manifest.grammar_source_sha256 == sha256(
+    assert target.entrypoints == development.manifest.entrypoints
+    assert development.manifest.schema_version == 2
+    assert development.manifest.grammar_source_sha256 == sha256(
         (WORKSPACE / "grammar" / "bsl-server-strict.grammar").read_bytes()
     ).hexdigest()
     assert target.parse_tokens_ast(tokenize("Результат = 1;"), "БлокНоутбука").Items[0].Head.Head.Name == "Результат"
-
-
 
 
 @pytest.mark.skipif(
@@ -518,11 +482,9 @@ def test_generator_records_raw_grammar_line_endings_in_its_identity(tmp_path: Pa
         env=environment,
     )
 
-    namespace: dict[str, object] = {}
-    exec(rendered.read_text(encoding="utf-8"), namespace)
-    manifest = verify_parser_artifact_manifest(
-        str(namespace["PARSER_ARTIFACT_MANIFEST_JSON"])
-    )
+    record = json.loads(rendered.with_suffix(".manifest.json").read_text(encoding="utf-8"))
+    assert record["generated_source_sha256"] == sha256(rendered.read_bytes()).hexdigest()
+    manifest = verify_parser_artifact_manifest(record["manifest"])
     assert manifest.grammar_source_sha256 == sha256(crlf_grammar.read_bytes()).hexdigest()
 
 
@@ -616,6 +578,15 @@ def test_check_renders_and_checks_the_current_combined_parser_target(
     assert b'PARSERGEN_BACKEND_ID = "python-semantic-direct-v1"' in frozen.read_bytes()
     assert b"from onec_runtime.bsl.source.coordinates import SourceSpan" in frozen.read_bytes()
 
+    sidecar = frozen.with_suffix(".manifest.json")
+    sidecar.write_text("{}", encoding="utf-8")
+    checked = subprocess.run(
+        [sys.executable, str(generator.__file__), "--output", str(frozen), "--check"],
+        cwd=WORKSPACE, env=environment, capture_output=True, text=True,
+    )
+    assert checked.returncode != 0
+    assert sidecar.name in checked.stderr
+
 
 @pytest.fixture(scope="module")
 def installed_parser_wheel(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
@@ -639,8 +610,8 @@ def installed_parser_wheel(tmp_path_factory: pytest.TempPathFactory) -> tuple[Pa
 
 @pytest.mark.packaging
 @pytest.mark.skipif(
-    shutil.which("uv") is None or not COMMITTED_V2,
-    reason="uv and the regenerated schema-2 artifact are required for wheel smoke",
+    shutil.which("uv") is None,
+    reason="uv is required for wheel smoke",
 )
 def test_wheel_installs_and_compiles_without_repository_parser_inputs(
     tmp_path: Path,
@@ -651,6 +622,9 @@ def test_wheel_installs_and_compiles_without_repository_parser_inputs(
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
         assert "onec_runtime/bsl/language/generated_semantic_parser.py" in names
+        assert "onec_runtime/bsl/language/parser_artifact_identity.py" not in names
+        assert "onec_runtime_build/parser_artifact_identity.py" in names
+        assert not any(name.endswith(".manifest.json") for name in names)
         assert "onec_runtime/bsl/source/coordinates.py" in names
         assert "onec_runtime/bsl/source/mapping.py" in names
         assert "onec_runtime/bsl/source/artifacts.py" in names
@@ -720,7 +694,7 @@ assert target.parse_tokens_ast(tokens, "Модуль").Elements.Items[0].Head.He
 assert development.parse_tokens_interpreted(tokens, "Модуль").production == "Модуль"
 development.recognize_tokens_interpreted(tokens, "Модуль")
 assert development.validation_warnings == ()
-assert target.manifest is development.manifest
+assert target.entrypoints == development.manifest.entrypoints
 """
     completed = subprocess.run(
         [str(python), "-I", "-c", script, str(COMBINED_GRAMMAR), str(PARSERGEN_SRC)],

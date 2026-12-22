@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.worker_preprocessor import (
     WorkerPreprocessorError,
     select_server_effective_tokens,
@@ -16,6 +17,16 @@ def _selected_texts(source: str) -> tuple[str, ...]:
     selected = select_server_effective_tokens(source, tokens)
     assert all(any(token is original for original in tokens) for token in selected)
     return tuple(token.text for token in selected)
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_server_directive_cannot_hide_the_next_physical_line(eol: str) -> None:
+    prefix = '  #Use "Lib'
+    source = eol.join((prefix, "#Bad", '"', "A = 1;"))
+    with pytest.raises(WorkerPreprocessorError) as caught:
+        _selected_texts(source)
+    assert caught.value.code == "invalid_directive"
+    assert caught.value.span == SourceSpan(len(prefix), len(prefix))
 
 
 def test_nested_condition_reports_recursion_at_the_expression_cursor() -> None:

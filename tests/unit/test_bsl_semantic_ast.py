@@ -177,20 +177,16 @@ def test_combined_grammar_preserves_legacy_parse_error_tuple() -> None:
 
 def test_runtime_parser_adapter_returns_generated_semantic_ast() -> None:
     from onec_runtime.bsl.language.lexer import tokenize
-    from onec_runtime.bsl.language.parser_artifact_identity import verify_parser_artifact_manifest
     from onec_runtime.bsl.language.parser_target import (
         BslParseError,
         PythonParserTarget,
     )
 
     _, namespace = _generate_semantic_parser()
-    manifest = verify_parser_artifact_manifest(
-        str(namespace["PARSER_ARTIFACT_MANIFEST_JSON"])
-    )
     target = PythonParserTarget(
         namespace["GeneratedParser"],  # type: ignore[arg-type]
         namespace["GeneratedParseError"],  # type: ignore[arg-type]
-        manifest,
+        entrypoints=namespace["PARSER_ENTRYPOINTS"],
     )
 
     block = target.parse_tokens_ast(tokenize("Результат = 1;"), "БлокНоутбука")

@@ -223,16 +223,12 @@ def test_map_checks_lengths_coverage_and_input_coordinates():
             SourceMap(1, 1, (segment,))
 
 
-def test_map_and_projection_reject_records_from_the_wrong_axis():
+def test_map_rejects_hits_and_projection_requires_an_immutable_tuple():
     span = SourceSpan(0, 1)
     with pytest.raises(ValueError):
         SourceMap(1, 1, (CopyHit(span, span),))
     with pytest.raises(ValueError):
-        ProjectionResult((Copy(span, span),), 1)
-    with pytest.raises(ValueError):
         ProjectionResult([CopyHit(span, span)], 1)
-    with pytest.raises(ValueError):
-        ProjectionResult((CopyHit(span, SourceSpan(1, 2)),), 1)
 
 
 def test_split_identity_preserves_the_full_derived_origin_in_both_directions():
@@ -341,8 +337,6 @@ def test_exterior_boundary_is_a_query_but_cannot_anchor_an_insertion(exterior):
     assert mapping.candidates(exterior) == ()
     with pytest.raises(ValueError):
         SourceMap(2, 2, (Synthetic(full, exterior),))
-    with pytest.raises(ValueError):
-        ProjectionResult((SyntheticHit(full, exterior),), 2)
     builder = SourceTransformBuilder("AB")
     with pytest.raises(ValueError):
         builder.synthetic("!", exterior)

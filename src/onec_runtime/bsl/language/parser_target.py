@@ -4,11 +4,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Self
 
 from onec_runtime.bsl.language.lexer import Token, tokenize
-from onec_runtime.bsl.language.parser_artifact_identity import (
-    ParserArtifactManifest,
-    verify_parser_artifact_manifest,
-)
-from onec_runtime.bsl.source.coordinates import LineIndex, SourceSpan
+from onec_runtime.bsl.source.coordinates import LineIndex, SourceSpan, next_physical_line_break
 
 if TYPE_CHECKING:
     from onec_runtime.bsl.language.generated_semantic_parser import (
@@ -54,15 +50,14 @@ class PythonParserTarget:
         self,
         generated_parser_type: type[GeneratedParser],
         generated_error: type[GeneratedParseError],
-        manifest: ParserArtifactManifest,
+        *,
+        entrypoints: tuple[tuple[str, str], ...],
     ) -> None:
-        self._entrypoint_keys = {
-            production: key for key, production in manifest.entrypoints
-        }
+        self._entrypoint_keys = {production: key for key, production in entrypoints}
+        self.entrypoints = entrypoints
         self._generated_parser_type = generated_parser_type
         self.generated_parser = generated_parser_type()
         self.generated_error = generated_error
-        self.manifest = manifest
 
     @classmethod
     def from_generated(cls) -> PythonParserTarget:
@@ -72,9 +67,7 @@ class PythonParserTarget:
         return cls(
             generated_semantic_parser.GeneratedParser,
             generated_semantic_parser.GeneratedParseError,
-            verify_parser_artifact_manifest(
-                generated_semantic_parser.PARSER_ARTIFACT_MANIFEST_JSON
-            ),
+            entrypoints=generated_semantic_parser.PARSER_ENTRYPOINTS,
         )
 
     def new_instance(self) -> PythonParserTarget:
@@ -82,7 +75,7 @@ class PythonParserTarget:
         return PythonParserTarget(
             self._generated_parser_type,
             self.generated_error,
-            self.manifest,
+            entrypoints=self.entrypoints,
         )
 
     def parse_tokens_ast(
@@ -108,6 +101,31 @@ class PythonParserTarget:
                 span=point,
                 code="unexpected_token",
             ) from error
+
+
+def directive_tokens(
+    tokens: tuple[Token, ...],
+    start: int,
+    line_end: int,
+    *,
+    error_type: type[BslParseError] = BslParseError,
+) -> tuple[Token, ...]:
+    """Slice a leading # and its operands without swallowing another physical line."""
+    end = start + 1
+    while end < len(tokens) and tokens[end].start < line_end:
+        token = tokens[end]
+        if token.end > line_end:
+            # LineIndex includes the terminator. Point at its first character.
+            newline = next_physical_line_break(token.text, 0)
+            assert newline is not None
+            offset = token.start + newline.start
+            raise error_type(
+                "Preprocessor directive crosses a physical line break",
+                span=SourceSpan(offset, offset),
+                code="invalid_directive",
+            )
+        end += 1
+    return tokens[start:end]
 
 
 def parse_raw_module(
@@ -139,14 +157,9 @@ def parse_raw_module(
             position += 1
             continue
 
-        line_end = line.end
-        directive_start = position
-        while position < len(tokens) and tokens[position].start < line_end:
-            position += 1
-        parser_target.parse_tokens_ast(
-            tokens[directive_start:position],
-            "ДирективаПрепроцессора",
-        )
+        directive = directive_tokens(tokens, position, line.end)
+        parser_target.parse_tokens_ast(directive, "ДирективаПрепроцессора")
+        position += len(directive)
 
     root = parser_target.parse_tokens_ast(tuple(module_tokens), "Модуль")
     return root, tokens

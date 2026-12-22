@@ -1,19 +1,15 @@
 from __future__ import annotations
 
 from hashlib import sha256
-from pathlib import Path
 
 import pytest
 
-from onec_runtime.bsl.language import generated_semantic_parser
 from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
 from onec_runtime.bsl.module_catalog import (
     CommonModuleCatalogSnapshot,
     CommonModuleDescriptor,
     CommonModuleScope,
 )
-from onec_runtime.bsl.language.parser_artifact_identity import build_parser_artifact_manifest
-from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.worker_dependency_resolver import (
     AMBIGUOUS_BINDING,
@@ -62,7 +58,6 @@ def _model(
         module_variables=module_variables,
         module_bare_names=module_bare_names,
         methods=methods,
-        parser_identity=("1" * 64, "2" * 64),
     )
 
 
@@ -286,36 +281,29 @@ def test_previous_plan_must_belong_to_same_source_version():
         )
 
 
-def test_previous_plan_must_use_the_same_parser_artifact(monkeypatch: pytest.MonkeyPatch) -> None:
-    source = "Процедура P() КонецПроцедуры"
+def test_catalog_growth_reuses_implicit_bindings_for_the_same_module_text():
+    source = "Процедура П() БудущийМодуль = 1; КонецПроцедуры"
     model = parse_full_ast_module(source)
+    first = resolve_worker_dependencies(model, _snapshot(revision=1))
+
+    second = resolve_worker_dependencies(
+        model, _snapshot("БудущийМодуль", revision=2), previous=first
+    )
+
+    assert second.source is first.source is model
+    assert second.methods[0].implicit_local_names == ("будущиймодуль",)
+    assert second.methods[0].forbidden_global_writes == ()
+
+
+def test_same_text_cannot_reuse_a_plan_under_a_different_preprocessor_profile():
+    model = parse_full_ast_module("Процедура П() КонецПроцедуры")
     previous = resolve_worker_dependencies(model, _snapshot())
-    installed = PythonParserTarget.from_generated().manifest
-    grammar = Path(__file__).parents[2] / "grammar" / "bsl-server-strict.grammar"
-    other = build_parser_artifact_manifest(
-        backend_id=installed.backend_id,
-        artifact_role="test-repackaged-parser",
-        grammar_bytes=grammar.read_bytes(),
-        parsergen_package_sha256=installed.parsergen_package_sha256,
-        entrypoints=installed.entrypoints,
-        lookahead=installed.lookahead,
-        production_names=installed.production_names,
-        optimizer_options=installed.optimizer_options,
-        codegen_options=installed.codegen_options,
+    changed = CommonModuleCatalogSnapshot.create(
+        profile="server", preprocessor_profile="client", revision=2, modules=(),
     )
-    monkeypatch.setattr(
-        generated_semantic_parser, "PARSER_ARTIFACT_MANIFEST_JSON", other.to_json(),
-    )
-    reparsed = parse_full_ast_module(source)
 
-    assert other.grammar_source_sha256 == installed.grammar_source_sha256
-    assert reparsed.source_sha256 == model.source_sha256
-    package = installed.parsergen_package_sha256
-    assert model.parser_identity == (installed.identity_sha256, package)
-    assert reparsed.parser_identity == (other.identity_sha256, package)
-
-    with pytest.raises(ValueError, match="same source"):
-        resolve_worker_dependencies(reparsed, _snapshot(), previous=previous)
+    with pytest.raises(ValueError, match="profile"):
+        resolve_worker_dependencies(model, changed, previous=previous)
 
 
 def test_casefold_duplicate_method_declarations_fail_closed():

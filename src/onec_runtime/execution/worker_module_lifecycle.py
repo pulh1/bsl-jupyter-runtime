@@ -22,7 +22,6 @@ from onec_runtime.bsl.module_universe import (
 )
 from onec_runtime.bsl.worker_dependency_resolver import ResolvedModulePlan
 from onec_runtime.bsl.diagnostics import VisibleSourceContext
-from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.bsl.source_maps import SourceUnitRef
 from onec_runtime.errors import ProtocolError, StaleWorkerGeneration
 from onec_runtime.execution.arbiter import (
@@ -55,14 +54,9 @@ class WorkerModuleArtifactPreparer:
     parsing the same module again.
     """
 
-    def __init__(
-        self, parser: PythonParserTarget, builder: WorkerModuleArtifactBuilder,
-    ) -> None:
-        if not isinstance(parser, PythonParserTarget):
-            raise TypeError("Worker module parser target is required")
+    def __init__(self, builder: WorkerModuleArtifactBuilder) -> None:
         if not isinstance(builder, WorkerModuleArtifactBuilder):
             raise TypeError("Worker module artifact builder is required")
-        self._parser = parser
         self._builder = builder
 
     def __call__(
@@ -79,17 +73,10 @@ class WorkerModuleArtifactPreparer:
             )
         ):
             raise ProtocolError("Worker parsed source graph does not match preparation")
-        parser_identity = (
-            self._parser.manifest.identity_sha256,
-            self._parser.manifest.parsergen_package_sha256 or "",
-        )
         artifacts: list[WorkerModuleArtifact] = []
-        for unit, model, plan, retained in zip(
-            units, resolution.models, resolution.plans, resolution.retained,
-            strict=True,
+        for unit, plan, retained in zip(
+            units, resolution.plans, resolution.retained, strict=True,
         ):
-            if model.parser_identity != parser_identity:
-                raise ProtocolError("Worker parsed source has another parser provenance")
             if (
                 retained is not None
                 and isinstance(retained.artifact, WorkerModuleArtifact)
@@ -439,7 +426,6 @@ def _unit_descriptor_key(unit: WorkerModuleUnit) -> tuple[str, str, int, str, st
 def _semantic_plan_key(plan: ResolvedModulePlan) -> tuple[object, ...]:
     return (
         plan.source.source_sha256,
-        plan.source.parser_identity,
         plan.implicit_local_names,
         plan.forbidden_global_writes,
         plan.dependencies,

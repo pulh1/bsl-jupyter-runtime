@@ -1,3 +1,4 @@
 *.grammar text eol=lf
+grammar/*.manifest.json text eol=lf
 src/onec_runtime/bsl/language/generated_semantic_parser.py text eol=lf
 docs/research/evidence/** text eol=lf

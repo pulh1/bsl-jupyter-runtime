@@ -85,10 +85,7 @@ def resolve_worker_dependencies(
     if previous is not None:
         if not isinstance(previous, ResolvedModulePlan):
             raise TypeError("previous must be ResolvedModulePlan")
-        if (
-            previous.source.source_sha256 != model.source_sha256
-            or previous.source.parser_identity != model.parser_identity
-        ):
+        if previous.source.source_sha256 != model.source_sha256:
             raise ValueError("previous plan must describe the same source version")
         current_identity = _catalog_identity(catalog)
         if previous.catalog_identity[:2] != current_identity[:2]:

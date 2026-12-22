@@ -40,7 +40,6 @@ class ExecutionCore:
     arbiter: RdbgArbiter
     controller: ExecutionController
     pipeline: CellExecutionPipeline
-    parser_target: PythonParserTarget
     breakpoint_routes: RouteBreakpointWorkspace | None
     worker_activation: WorkerUniverseActivationAdapter | None = None
 
@@ -110,7 +109,7 @@ def build_execution_core(
         arbiter.close(timeout=3)
         raise
     return ExecutionCore(
-        arbiter, controller, pipeline, parser, breakpoint_routes,
+        arbiter, controller, pipeline, breakpoint_routes,
     )
 
 

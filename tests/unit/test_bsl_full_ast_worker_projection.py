@@ -10,7 +10,6 @@ import pytest
 
 from onec_runtime.bsl.language import generated_semantic_parser as generated
 from onec_runtime.bsl.full_ast_worker_projection import (
-    full_ast_parser_identity,
     parse_full_ast_module,
     project_full_ast_module,
 )
@@ -39,8 +38,7 @@ def test_shared_syntax_records_source_order_parameters_and_line_boundaries() -> 
     profiler = PhaseRecorder()
     model = parse_full_ast_module(source, profiler=profiler)
     index = model.syntax_index
-    assert index.source_sha256 == source_sha256(source)
-    assert index.parser_identity == model.parser_identity == full_ast_parser_identity()
+    assert index.source_sha256 == model.source_sha256 == source_sha256(source)
     assert [(m.name, m.parameters, m.start_line, m.end_line) for m in index.methods] == [
         ("Z", ("Второй", "Первый"), 2, 5), ("A", (), 7, 8),
     ]
@@ -197,7 +195,6 @@ def test_full_ast_extractor_builds_existing_catalog_independent_model() -> None:
                 bare_names=(),
             ),
         ),
-        parser_identity=model.parser_identity,
     )
 
 
@@ -421,7 +418,6 @@ def test_scope_extractor_walks_binary_expressions_iteratively() -> None:
         source,
         root,
         effective,
-        parser_identity=full_ast_parser_identity(),
     )
     assert [item.name for item in model.methods[0].bare_names] == [
         "Результат", "A", "B", "C", "D", "E"
@@ -456,7 +452,6 @@ def test_projector_handles_5000_statements_without_retaining_ast() -> None:
         source,
         root,
         tokens,
-        parser_identity=full_ast_parser_identity(),
     )
     reachable = _reachable_values(model)
     generated_types = tuple(generated.AST_CLASSES.values())

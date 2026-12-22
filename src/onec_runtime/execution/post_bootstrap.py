@@ -304,9 +304,7 @@ def compose_fresh_post_bootstrap_execution(
         )
         worker_module_service = WorkerModuleLifecycleService(
             composed.core.arbiter, bound,
-            prepare_artifacts=WorkerModuleArtifactPreparer(
-                composed.core.parser_target, module_builder,
-            ),
+            prepare_artifacts=WorkerModuleArtifactPreparer(module_builder),
             route_provider=composed.core.controller.worker_mutation_route,
             require_mutation_boundary=require_worker_mutation_boundary,
             worker_breakpoints_present=lambda: bool(

@@ -41,7 +41,7 @@ _PREPROCESSOR_ONLY_KEYWORDS = {
     "NATIVE": "NATIVE", "STACK": "STACK",
 }
 
-# Capture and Worker validators reserve the full set of names.
+# Name validation reserves both language and preprocessor keywords.
 KEYWORDS = _LANGUAGE_KEYWORDS | _PREPROCESSOR_ONLY_KEYWORDS
 
 _ID = re.compile(r"[A-Za-zА-Яа-яЁё_][0-9A-Za-zА-Яа-яЁё_]*")

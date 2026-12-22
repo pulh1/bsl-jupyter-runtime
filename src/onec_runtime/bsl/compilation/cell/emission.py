@@ -29,7 +29,6 @@ from onec_runtime.bsl.source.coordinates import Boundary, SourceSpan
 from onec_runtime.bsl.source.mapping import SourceTransformBuilder
 
 if TYPE_CHECKING:
-    from onec_runtime.bsl.compilation.cell.syntax import Expression
     from onec_runtime.bsl.language import generated_semantic_parser as ast
     from onec_runtime.bsl.language.access import Access
 
@@ -131,17 +130,15 @@ def _slot(span: SourceSpan, name: str | tuple[str, ...]) -> _Edit:
 
 
 def _assignment_edits(
-    parsed: ParsedCell, statement: ast.SimpleStatement
+    parsed: ParsedCell, target: SourceSpan, statement_end: int
 ) -> list[_Edit]:
     """Turn X = expr into a single Вставить call when the statement runs.
 
     Replace only the prefix and insert the closing parenthesis. The expression
     stays in place so its nested edits apply once in original coordinates.
     """
-    step = cast("ast.AccessStep", statement.Head)
-    target = cast("ast.NameRef", step.Head).span
-    value = cast("Expression", step.Value).span
-    equal = parsed.token_in(SourceSpan(target.end, value.start), "=")
+    # A direct name write has its assignment operator before any RHS tokens.
+    equal = parsed.token_in(SourceSpan(target.end, statement_end), "=")
     prefix = SourceSpan(target.start, equal.end)
 
     def emit(out: _Renderer) -> None:
@@ -149,7 +146,7 @@ def _assignment_edits(
         out.copy(target)
         out.builder.synthetic('",', target)
 
-    return [_Edit(prefix, emit), _insert(statement.span.end, ")", target)]
+    return [_Edit(prefix, emit), _insert(statement_end, ")", target)]
 
 
 def _loop_controls(
@@ -211,7 +208,7 @@ def _body_edits(
         access = use.access
         assignment = access.direct_assignment
         if assignment is not None:
-            edits.extend(_assignment_edits(parsed, assignment))
+            edits.extend(_assignment_edits(parsed, access.root_span, assignment.span.end))
         elif use.is_message_call:
             edits.append(_replace_synthetic(access.root_span, _MESSAGE))
         elif use.root_kind is AccessRootKind.FRAME:
@@ -253,6 +250,7 @@ def emit_body(parsed: ParsedCell, analysis: CellAnalysis) -> BodyTemplate | None
         out.render(part.extent, _body_edits(parsed, part, analysis))
         previous = part
     return BodyTemplate(
+        source=parsed.source,
         template=out.builder.finish(),
         placeholders=tuple(out.placeholders),
         requires_debug_context=analysis.requires_debug_context,

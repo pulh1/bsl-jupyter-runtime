@@ -1,7 +1,9 @@
 """Immutable public results of static notebook compilation."""
 
 from __future__ import annotations
+
 from dataclasses import dataclass
+
 from onec_runtime.bsl.source.artifacts import OriginalSource, SourceRef
 from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.source.mapping import MappedSource
@@ -60,18 +62,21 @@ class MethodDecl:
 class BodyTemplate:
     """Statements prepared for binding against the execution environment.
 
-    `template` maps to the full cell. Its ordered, disjoint `placeholders`
+    `template` maps to the full cell in `source`. Its ordered, disjoint `placeholders`
     use offsets in the template. `requires_debug_context` signals a frame
     dependency. `potential_direct_write_roots` names fields that the body
     may assign directly, regardless of which branches run.
     """
 
+    source: OriginalSource
     template: MappedSource
     placeholders: tuple[Placeholder, ...]
     requires_debug_context: bool
     potential_direct_write_roots: tuple[str, ...]
 
     def __post_init__(self) -> None:
+        if self.template.source_map.input_length != len(self.source.text):
+            raise ValueError("body map must address its original source")
         if type(self.placeholders) is not tuple or type(self.potential_direct_write_roots) is not tuple:
             raise ValueError("body metadata must be immutable tuples")
         if self.potential_direct_write_roots and not self.requires_debug_context:
@@ -79,19 +84,8 @@ class BodyTemplate:
         end = 0
         for placeholder in self.placeholders:
             span = placeholder.template_span
-            if span.start < end or span.start == span.end or span.end > len(self.template.text):
-                raise ValueError("placeholder is outside or overlaps the template")
-            if isinstance(placeholder, CallPlaceholder):
-                # Binding uses these two spellings to locate the receiver and
-                # method. Dots, comments and whitespace in between stay intact.
-                path = placeholder.path
-                text = self.template.text
-                if (
-                    not text.startswith(path[0], span.start, span.end)
-                    or not text.endswith(path[-1], span.start, span.end)
-                    or (len(path) == 1 and span.length != len(path[0]))
-                ):
-                    raise ValueError("call path does not match the template")
+            if span.start < end or not span.length or span.end > len(self.template.text):
+                raise ValueError("placeholder must be nonempty, ordered and within the template")
             end = span.end
 
 
@@ -112,8 +106,8 @@ class CompiledCell:
             raise ValueError("declarations must be immutable")
         if any(method.source is not self.visible for method in self.declarations):
             raise ValueError("methods must share the compiled source")
-        if self.body is not None and self.body.template.source_map.input_length != len(self.visible.text):
-            raise ValueError("body map must address its original source")
+        if self.body is not None and self.body.source is not self.visible:
+            raise ValueError("body must share the compiled source")
 
     @property
     def source_ref(self) -> SourceRef:
@@ -134,3 +128,7 @@ class CompilationDiagnostic:
     source_ref: SourceRef
     span: SourceSpan
     related_spans: tuple[SourceSpan, ...] = ()
+
+    def __post_init__(self) -> None:
+        if type(self.related_spans) is not tuple:
+            raise ValueError("related spans must be an immutable tuple of source spans")

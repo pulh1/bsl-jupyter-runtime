@@ -37,10 +37,7 @@ from onec_runtime.bsl.source_maps import (
     source_sha256,
 )
 from onec_runtime.bsl.worker_dependency_resolver import resolve_worker_dependencies
-from onec_runtime.bsl.full_ast_worker_projection import (
-    full_ast_parser_identity,
-    parse_full_ast_module,
-)
+from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
 from onec_runtime.bsl.worker_reload_source_map import ReloadInsertion
 from onec_runtime.errors import ModuleUniverseAdmissionError
 
@@ -113,7 +110,6 @@ def test_resolved_analysis_preserves_legacy_shape_without_per_use_positions():
     analysis = analyze_resolved_worker_module(unit, plan)
 
     assert analysis.catalog_identity == plan.catalog_identity
-    assert analysis.parser_identity == full_ast_parser_identity()
     assert analysis.exported_methods == ("Первый",)
     assert [binding.target_module for binding in analysis.dependencies] == [
         "Альфа",
@@ -249,23 +245,6 @@ def test_resolved_lowering_mints_admission_bound_to_exact_analysis_identity():
             plan.catalog_identity[2] + 1,
             "f" * 64,
         ),
-    )
-    with pytest.raises(ValueError, match="admission is invalid"):
-        worker_semantic_admission(lowered, packer_identity="other-packer")
-
-
-def test_resolved_lowering_admission_rejects_changed_full_parser_identity():
-    unit, plan, _ = _unit_and_plan()
-    lowered = lower_resolved_worker_module(unit, plan)
-
-    assert worker_semantic_admission(lowered, packer_identity="test-packer")
-
-    parsergen_package_sha256 = lowered.analysis.parser_identity[1]
-    # A profile/backend/role change can alter this identity without changing syntax.
-    object.__setattr__(
-        lowered.analysis,
-        "parser_identity",
-        ("f" * 64, parsergen_package_sha256),
     )
     with pytest.raises(ValueError, match="admission is invalid"):
         worker_semantic_admission(lowered, packer_identity="other-packer")

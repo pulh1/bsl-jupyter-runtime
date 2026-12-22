@@ -260,10 +260,6 @@ class ProjectionResult:
         _check_length(self.input_length)
         if type(self.hits) is not tuple:
             raise ValueError("hits must be an immutable tuple")
-        for hit in self.hits:
-            if type(hit) not in (CopyHit, DerivedHit, SyntheticHit):
-                raise ValueError("projection requires hits")
-            _check_input_bounds(_input_coordinate(hit), self.input_length)
 
     def __iter__(self) -> Iterator[Hit]:
         return iter(self.hits)

@@ -56,7 +56,7 @@ def test_index_and_method_facts_are_immutable() -> None:
         replace(index.methods[0], parameters=["X"])
 
 
-def test_index_rejects_unordered_overlapping_methods_and_mutable_provenance() -> None:
+def test_index_rejects_unordered_overlapping_methods_and_invalid_source_digest() -> None:
     index = parse_full_ast_module(
         "Процедура P()\nКонецПроцедуры\nПроцедура Q()\nКонецПроцедуры"
     ).syntax_index
@@ -64,5 +64,5 @@ def test_index_rejects_unordered_overlapping_methods_and_mutable_provenance() ->
         replace(index, methods=tuple(reversed(index.methods)))
     with pytest.raises(ValueError, match="order|overlap"):
         replace(index, methods=(index.methods[0], index.methods[0]))
-    with pytest.raises(ValueError, match="parser_identity"):
-        replace(index, parser_identity=list(index.parser_identity))
+    with pytest.raises(ValueError, match="source_sha256"):
+        replace(index, source_sha256="invalid")

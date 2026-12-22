@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from threading import Barrier
 
 import pytest
@@ -160,6 +161,7 @@ def test_static_public_contract(monkeypatch):
     assert first.visible.text == text
     assert first.declarations[0].source is first.declarations[1].source is first.visible
     assert first.body is not None and len(first.body.placeholders) == 1
+    assert first.body.source is first.visible
     assert text not in repr(first) and "synthetic-private-marker" not in repr(first)
     other = compiler.compile(text, ref(text, "other/book", 0))
     assert other.source_ref != first.source_ref and other.visible is not first.visible
@@ -173,10 +175,25 @@ def test_static_public_contract(monkeypatch):
     assert only.body is not None and only.body.placeholders == ()
 
 
+@pytest.mark.parametrize("other_text", ["X=B;", "X=A;"])
+def test_cell_rejects_body_from_another_revision_even_at_equal_length(other_text):
+    compiler = BslCompiler()
+    cell = compiler.compile("X=A;", ref("X=A;"))
+    other = compiler.compile(other_text, ref(other_text, revision=1))
+    with pytest.raises(ValueError):
+        replace(cell, body=other.body)
+
+
+def test_diagnostic_requires_immutable_related_spans():
+    with pytest.raises(ValueError):
+        CompilationDiagnostic("error", "Error", ref("X"), SourceSpan(0, 1), [])
+
+
 def test_diagnostics_and_input_boundary(monkeypatch):
     compiler = BslCompiler()
     cases = [
         ("X =", "unexpected_token", SourceSpan(3, 3)),
+        ("Raise() + X;", "unexpected_token", SourceSpan(8, 8)),
         ('X = "tail', "unterminated_string", SourceSpan(4, 9)),
         (
             "X=1; Функция F() Возврат 0; КонецФункции; КонтекстОтладки=1;",

@@ -185,7 +185,7 @@ def test_pending_capture_message_eval_reconciles_without_repeat_dispatch() -> No
             SourceUnitKind.NOTEBOOK_CELL, "pending-messages", 1, source_sha256(source)
         )
         context = core.controller.await_preparation_context()
-        common = NotebookCommonParser(core.parser_target).prepare(source, unit)
+        common = NotebookCommonParser().prepare(source, unit)
         prepared = context.policy.prepare(
             common, context.capabilities.for_pipeline(), context
         )

@@ -17,7 +17,7 @@ COMBINED = WORKSPACE / "grammar" / "bsl-server-strict.grammar"
 FULL_ARTIFACT = (
     WORKSPACE / "src" / "onec_runtime" / "bsl" / "language" / "generated_semantic_parser.py"
 )
-COMBINED_ARTIFACT_SHA256 = "222d9a775dd5f054b4f2316493a2b73d84c209dd4da9ce29794783729e2209c6"
+COMBINED_ARTIFACT_SHA256 = "8611646f949e099dbfa99493e50aaae0d190db05fa3c5a72803040dc5e355569"
 POSITIVE_FULL_AST_SOURCES = (
     (
         "grouped-new-and-ternary",

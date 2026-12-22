@@ -158,7 +158,6 @@ class AnalyzedWorkerModule:
     context: WorkerModuleAnalysisContext
     methods: tuple[WorkerMethodAnalysis, ...]
     catalog_identity: tuple[str, str, int, str]
-    parser_identity: tuple[str, str]
 
 
 @dataclass(frozen=True, slots=True, repr=False, weakref_slot=True, eq=False)
@@ -222,7 +221,6 @@ class _WorkerSemanticIdentity:
     dependency_bindings_sha256: str
     canonical_exported_methods: tuple[str, ...]
     catalog_identity: tuple[str, str, int, str]
-    parser_identity: tuple[str, str]
     transform_version: str
     packer_identity: str | None
 
@@ -279,10 +277,6 @@ def analyze_worker_module(
         catalog,
         root,
         tokens,
-        parser_identity=(
-            parser_target.manifest.identity_sha256,
-            parser_target.manifest.parsergen_package_sha256 or "",
-        ),
     )
     return (
         analyze()
@@ -425,13 +419,6 @@ def analyze_resolved_worker_module(
         generated_names.add(generated)
         bindings.append(binding)
 
-    parser_identity = plan.source.parser_identity
-    if parser_identity is None:
-        raise _analysis_error(
-            "worker module parser provenance is unavailable",
-            SourceSpan(0, 0),
-            AMBIGUOUS_BINDING,
-        )
     return AnalyzedWorkerModule(
         unit,
         tuple(bindings),
@@ -444,7 +431,6 @@ def analyze_resolved_worker_module(
         ),
         tuple(method_analyses),
         plan.catalog_identity,
-        parser_identity,
     )
 
 
@@ -564,8 +550,6 @@ def _analyze_parsed_worker_module(
     catalog: CommonModuleCatalogSnapshot,
     root: Any,
     tokens: tuple[Any, ...],
-    *,
-    parser_identity: tuple[str, str] = ("", ""),
 ) -> AnalyzedWorkerModule:
     module_variables = tuple(
         variable
@@ -756,7 +740,6 @@ def _analyze_parsed_worker_module(
             catalog.revision,
             catalog.sha256,
         ),
-        parser_identity,
     )
 
 
@@ -1367,7 +1350,6 @@ def _worker_semantic_admission_identity(
         _canonical_dependency_bindings_sha256(analysis.dependencies),
         _canonical_exported_methods(analysis.exported_methods),
         analysis.catalog_identity,
-        analysis.parser_identity,
         lowered.transform_version,
         packer_identity,
     )
@@ -1404,7 +1386,6 @@ def _worker_semantic_identity_matches(
         and identity.canonical_exported_methods
         == _canonical_exported_methods(analysis.exported_methods)
         and identity.catalog_identity == analysis.catalog_identity
-        and identity.parser_identity == analysis.parser_identity
         and identity.transform_version == lowered.transform_version
     )
 

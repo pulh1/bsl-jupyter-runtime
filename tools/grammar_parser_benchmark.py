@@ -199,8 +199,8 @@ def main() -> None:
         },
         "parser_inputs": {
             "grammar_path": str(args.grammar.resolve()),
-            "grammar_source_sha256": target.manifest.grammar_source_sha256,
-            "parser_identity_sha256": target.manifest.identity_sha256,
+            "grammar_source_sha256": development.manifest.grammar_source_sha256,
+            "parser_identity_sha256": development.manifest.identity_sha256,
             "lookahead": development.manifest.lookahead,
             "validation_warnings": development.validation_warnings,
             "generated_module_sha256": sha256(

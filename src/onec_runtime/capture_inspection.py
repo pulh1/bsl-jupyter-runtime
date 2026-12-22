@@ -13,15 +13,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from math import isfinite
-from threading import Lock
 from time import monotonic
 from typing import TYPE_CHECKING, Protocol, cast, overload
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from onec_runtime.bsl.full_ast_worker_projection import (
-    full_ast_parser_identity, parse_full_ast_module,
-)
-from onec_runtime.bsl.language.module_syntax import MethodSyntaxInfo, ModuleIdentity, ModuleSyntaxIndex
+from onec_runtime.bsl.full_ast_worker_projection import parse_full_ast_module
+from onec_runtime.bsl.language.module_syntax import MethodSyntaxInfo, ModuleSyntaxIndex
 from onec_runtime.bsl.worker_projection_model import ParsedModuleModel
 from onec_runtime.capture_evaluation import (
     CaptureEvaluationOutcome, CapturePhase, CaptureStatus,
@@ -30,7 +27,6 @@ from onec_runtime.capture_source import (
     CaptureModuleSource, CaptureSourceCatalog, CaptureSourceChangedError,
     SourceVersionRef,
 )
-from onec_runtime.configuration_source import SourceRootBinding
 from onec_runtime.errors import (
     CaptureSourceUnavailableError, ProtocolError, StaleCaptureError,
 )
@@ -167,7 +163,6 @@ class ResolvedFrameSource:
 
     source: str
     line: int
-    identity: ModuleIdentity
     version: SourceVersionRef
 
     def __post_init__(self) -> None:
@@ -179,16 +174,10 @@ class ResolvedFrameSource:
 
 
 class ConfigurationFrameResolver:
-    """Batch source mapping with opaque, binding-specific syntax namespaces.
-
-    The resolver assigns a stable namespace to each source binding. Worker
-    owners can compose it with their generation-aware source resolver.
-    """
+    """Resolve each physical frame to its own display name, line and pinned source."""
 
     def __init__(self, catalog: CaptureSourceCatalog) -> None:
         self._catalog = catalog
-        self._namespaces: dict[SourceRootBinding, str] = {}
-        self._lock = Lock()
 
     def __call__(self, frames: tuple[StackFrame, ...]) -> tuple[ResolvedFrameSource | None, ...]:
         sources = self._catalog.resolve_modules(tuple(frame.location for frame in frames))
@@ -197,17 +186,8 @@ class ConfigurationFrameResolver:
             if not isinstance(source, CaptureModuleSource):
                 result.append(None)
                 continue
-            with self._lock:
-                namespace = self._namespaces.get(source.binding)
-                if namespace is None:
-                    namespace = uuid4().hex
-                    self._namespaces[source.binding] = namespace
-            identity = ModuleIdentity(
-                namespace, "configuration", source.module_kind,
-                str(source.object_id), str(source.property_id), source.binding.extension_name,
-            )
             result.append(ResolvedFrameSource(
-                source.canonical_name, source.line, identity, source.source_version,
+                source.canonical_name, source.line, source.source_version,
             ))
         return tuple(result)
 
@@ -545,7 +525,8 @@ class _MethodEnricher:
             raise ValueError("work budget must be finite and nonnegative")
         deadline = self._clock() + min(budget, self._timeout)
         result = list(frames)
-        groups: dict[tuple[ModuleIdentity, SourceVersionRef], list[tuple[int, DebugFrame]]] = {}
+        # Only syntax is shared for this request. Each frame keeps its own label and line.
+        groups: dict[SourceVersionRef, list[tuple[int, DebugFrame]]] = {}
         for position, frame in enumerate(frames):
             if isinstance(frame, RuntimeFrameMarker) or frame.method_status == "resolved":
                 continue
@@ -553,9 +534,9 @@ class _MethodEnricher:
             if source is None:
                 result[position] = replace(frame, detail="method", method_status="unavailable")
                 continue
-            groups.setdefault((source.identity, source.version), []).append((position, frame))
+            groups.setdefault(source.version, []).append((position, frame))
 
-        for (_, version), group in groups.items():
+        for version, group in groups.items():
             index, status, reason = self._index(version, deadline)
             for position, frame in group:
                 method = None
@@ -593,7 +574,6 @@ class _MethodEnricher:
         if len(content) > self._max_bytes:
             return None, "unavailable", "source_too_large"
         digest = sha256(content).hexdigest()
-        parser_identity = full_ast_parser_identity()
         if self._clock() >= deadline:
             return None, "timeout", None
         try:
@@ -603,7 +583,7 @@ class _MethodEnricher:
                 return None, "timeout", None
             return None, "unavailable", "parse_unavailable"
         expired = self._clock() >= deadline
-        if index is None or index.source_sha256 != digest or index.parser_identity != parser_identity:
+        if index is None or index.source_sha256 != digest:
             return None, "unavailable", "syntax_version_unavailable"
         return index, "timeout" if expired else "resolved", None
 

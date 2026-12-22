@@ -41,7 +41,6 @@ from onec_runtime.bsl.module_universe import (
     AnalyzedWorkerModule,
     analyze_resolved_worker_module,
 )
-from onec_runtime.bsl.language.parser_artifact_identity import verify_parser_artifact_manifest
 from onec_runtime.config import RuntimeConfig
 from onec_runtime.errors import (
     BslExecutionError,
@@ -59,6 +58,7 @@ from onec_runtime.runtime_models import OperationState, RuntimeReply, RuntimeRep
 from onec_runtime.session import RuntimeSession, RuntimeSessionConfig
 from onec_runtime.toolchain import dump_target_extension_files
 from onec_runtime.worker_universe import WorkerGenerationHandle
+from onec_runtime_build.parser_artifact_identity import BSL_MANIFEST, read_runtime_parser_manifest
 
 from integration.support.zup_sources import (
     ZupSourceBundle,
@@ -71,7 +71,9 @@ _SESSION_CATALOG_PROFILE = "runtime-session-server-v1"
 _DIRECT_BACKEND_ID = "python-semantic-direct-v1"
 _RUNTIME_REVISION_PATHS = (
     "src/onec_runtime",
+    "src/onec_runtime_build",
     "grammar/bsl-server-strict.grammar",
+    BSL_MANIFEST.as_posix(),
     "tools/generate_bsl_semantic_parser.py",
 )
 
@@ -134,13 +136,13 @@ def active_parser_acceptance_checkpoint() -> dict[str, object]:
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError) as error:
         raise ProtocolError("runtime git identity is unavailable") from error
-    full = verify_parser_artifact_manifest(full_generated.PARSER_ARTIFACT_MANIFEST_JSON)
+    try:
+        full = read_runtime_parser_manifest(workspace_root)
+    except (OSError, ValueError) as error:
+        raise ProtocolError("workspace parser identity is not exact") from error
     full_path = Path(full_generated.__file__).resolve()
     if (
         full.backend_id != _DIRECT_BACKEND_ID
-        or full_generated.PARSERGEN_BACKEND_ID != _DIRECT_BACKEND_ID
-        or full.artifact_role != "bsl-server-full"
-        or full.identity_sha256 != full_generated.PARSER_IDENTITY_SHA256
         or full_path != (workspace_root / full_relative).resolve()
         or worktree_full != committed_full
         or re.fullmatch(r"[0-9a-f]{40}", commit) is None

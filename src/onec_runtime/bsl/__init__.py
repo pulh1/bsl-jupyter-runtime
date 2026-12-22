@@ -4,7 +4,6 @@ from importlib import import_module
 
 _EXPORTS = {
     'MethodSyntaxInfo': 'onec_runtime.bsl.language.module_syntax',
-    'ModuleIdentity': 'onec_runtime.bsl.language.module_syntax',
     'ModuleSyntaxIndex': 'onec_runtime.bsl.language.module_syntax',
     'BareName': 'onec_runtime.bsl.worker_projection_model',
     'BareNameKind': 'onec_runtime.bsl.worker_projection_model',

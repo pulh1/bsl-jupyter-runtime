@@ -16,7 +16,6 @@ from onec_runtime.bsl import (
 )
 from onec_runtime.bsl.language import generated_semantic_parser as generated
 from onec_runtime.bsl.full_ast_worker_projection import (
-    full_ast_parser_identity,
     parse_full_ast_module,
 )
 from onec_runtime.bsl.language.lexer import Token
@@ -82,27 +81,18 @@ def test_builds_exact_immutable_catalog_independent_model() -> None:
                 ),
             ),
         ),
-        parser_identity=model.parser_identity,
     )
     assert not hasattr(model, "__dict__")
     with pytest.raises(FrozenInstanceError):
         model.source_sha256 = "changed"  # type: ignore[misc]
 
 
-def test_worker_model_retains_full_parser_provenance() -> None:
-    model = parse_full_ast_module("Процедура P()\nКонецПроцедуры")
-
-    assert model.parser_identity == full_ast_parser_identity()
-
-
-def test_worker_model_rejects_syntax_for_a_different_source_or_parser() -> None:
-    """A cached Worker model must not carry capture facts for another parse."""
+def test_worker_model_rejects_syntax_for_a_different_source() -> None:
     model = parse_full_ast_module("Процедура P()\nКонецПроцедуры")
     index = model.syntax_index
-    for other in (replace(index, source_sha256="a" * 64),
-                  replace(index, parser_identity=("a" * 64, "b" * 64))):
-        with pytest.raises(ValueError, match="syntax"):
-            replace(model, syntax_index=other)
+    assert index.source_sha256 == model.source_sha256
+    with pytest.raises(ValueError, match="syntax"):
+        replace(model, syntax_index=replace(index, source_sha256="a" * 64))
     reachable = _reachable_values(index)
     assert not any(isinstance(value, Token) for value in reachable)
     assert not any(isinstance(value, tuple(generated.AST_CLASSES.values())) for value in reachable)
@@ -232,5 +222,4 @@ def test_rejects_duplicate_module_bare_names_by_normalized_name() -> None:
             module_variables=(),
             module_bare_names=(duplicate, duplicate),
             methods=(),
-            parser_identity=("1" * 64, "2" * 64),
         )

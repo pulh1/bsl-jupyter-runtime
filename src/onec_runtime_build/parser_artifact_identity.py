@@ -1,4 +1,4 @@
-"""Canonical provenance for consumer-owned generated parser artifacts."""
+"""Build-time provenance for generated parser artifacts."""
 
 from __future__ import annotations
 
@@ -7,12 +7,14 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from types import CodeType, FunctionType
 from typing import TypeAlias
 
 
 ManifestOptionValue: TypeAlias = bool | int | str
 ManifestOptions: TypeAlias = tuple[tuple[str, ManifestOptionValue], ...]
 _SCHEMA_VERSION = 2
+BSL_MANIFEST = Path("grammar/bsl-server-strict.manifest.json")
 
 
 def parsergen_package_sha256(parsergen_source: Path) -> str:
@@ -123,9 +125,6 @@ class ParserArtifactManifest:
         _check_pairs(self.optimizer_options, "optimizer_options")
         _check_pairs(self.codegen_options, "codegen_options")
 
-    def to_json(self) -> str:
-        return _canonical_json(asdict(self))
-
 
 def build_parser_artifact_manifest(
     *,
@@ -164,16 +163,14 @@ def _json_array(value: object, field: str) -> tuple:
     return tuple(value)
 
 
-def verify_parser_artifact_manifest(raw: str) -> ParserArtifactManifest:
+def verify_parser_artifact_manifest(payload: object) -> ParserArtifactManifest:
     """Check the schema and the digest of the recorded inputs.
 
     The generator's --check compares the complete packaged code with a fresh build.
     """
-    if type(raw) is not str:
-        raise ValueError("parser artifact manifest must be JSON text")
-    decoded = json.loads(raw)
-    if type(decoded) is not dict:
+    if type(payload) is not dict:
         raise ValueError("parser artifact manifest must be a JSON object")
+    decoded = payload.copy()
     if decoded.get("schema_version") != _SCHEMA_VERSION:
         raise ValueError("unsupported parser artifact manifest schema")
     if decoded.keys() != {field.name for field in fields(ParserArtifactManifest)}:
@@ -186,3 +183,52 @@ def verify_parser_artifact_manifest(raw: str) -> ParserArtifactManifest:
         pairs = _json_array(decoded[field], field)
         decoded[field] = tuple(_json_array(item, field) for item in pairs)
     return ParserArtifactManifest(**decoded, identity_sha256=recorded_identity)
+
+
+def parser_build_record(manifest: ParserArtifactManifest, generated_source: bytes) -> bytes:
+    """Record the output digest separately from the identity of the generation inputs."""
+    record = {
+        "manifest": asdict(manifest),
+        "generated_source_sha256": sha256(generated_source).hexdigest(),
+    }
+    return (_canonical_json(record) + "\n").encode("utf-8")
+
+
+def _matches_loaded_parser(source: bytes, filename: str, parser: type) -> bool:
+    """Detect a checkout change after import without executing the generated file again."""
+    module = compile(source, filename, "exec", dont_inherit=True)
+    for body in module.co_consts:
+        if isinstance(body, CodeType) and body.co_name == parser.__name__:
+            expected = {
+                method.co_name: method for method in body.co_consts
+                if isinstance(method, CodeType)
+            }
+            loaded = {
+                name: method.__code__ for name, method in vars(parser).items()
+                if isinstance(method, FunctionType)
+            }
+            return expected == loaded
+    return False
+
+
+def read_runtime_parser_manifest(repository: Path) -> ParserArtifactManifest:
+    """Match the workspace build record to the parser used by offline tooling."""
+    from onec_runtime.bsl.language import generated_semantic_parser as generated
+
+    record = json.loads((repository / BSL_MANIFEST).read_text(encoding="utf-8"))
+    if type(record) is not dict or record.keys() != {"manifest", "generated_source_sha256"}:
+        raise ValueError("invalid parser build record")
+    manifest = verify_parser_artifact_manifest(record["manifest"])
+    source = Path(generated.__file__).read_bytes()
+    if (
+        record["generated_source_sha256"] != sha256(source).hexdigest()
+        or manifest.grammar_source_sha256 != sha256(
+            (repository / "grammar/bsl-server-strict.grammar").read_bytes()
+        ).hexdigest()
+        or manifest.entrypoints != generated.PARSER_ENTRYPOINTS
+        or manifest.backend_id != generated.PARSERGEN_BACKEND_ID
+        or manifest.artifact_role != "bsl-server-full"
+        or not _matches_loaded_parser(source, generated.__file__, generated.GeneratedParser)
+    ):
+        raise ValueError("workspace manifest does not match the packaged parser")
+    return manifest
