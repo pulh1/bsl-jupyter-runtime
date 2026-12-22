@@ -58,9 +58,14 @@ def test_missing_export_does_not_split_receiver():
     assert ("М", "F") in graph.exports
 
 
-def test_origin_change_rejected():
-    a = selected("А", "1")
-    b = selected("а", "2", temporary=True)
-    for first, second in ((a, b), (b, a)):
-        with pytest.raises(ValueError, match="origin"):
-            replace_modules((first,), (second,))
+def test_project_revision_can_replace_temporary_module():
+    temporary = selected("А", "1", temporary=True)
+    project = selected("а", "2")
+    assert replace_modules((temporary,), (project,)) == (project,)
+
+
+def test_temporary_module_cannot_replace_project_revision():
+    project = selected("А", "1")
+    temporary = selected("а", "1", temporary=True)
+    with pytest.raises(ValueError, match="origin"):
+        replace_modules((project,), (temporary,))

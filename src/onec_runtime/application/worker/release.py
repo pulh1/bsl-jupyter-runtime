@@ -13,12 +13,20 @@ from .ports import Evidence, PointsPort, PointsRejected, PublicationPort
 
 @dataclass(frozen=True, slots=True)
 class ReleaseResult:
+    """Outcome and stable operation ID for release of a single hold.
+
+    A rejected cleanup can be resumed by ID. An unknown outcome requires
+    evidence before the pending remote action can be settled.
+    """
+
     status: Literal["confirmed", "rejected", "unknown"]
     operation_id: UUID
 
 
 @dataclass(slots=True, repr=False)
 class _Cleanup:
+    """Outstanding release plan and the next action to perform or reconcile."""
+
     id: UUID
     plan: ReleasePlan
     target: PublicationPort
@@ -29,16 +37,21 @@ class _Cleanup:
 
 
 class Releaser:
+    """Coordinate breakpoint cleanup and removal of unreferenced inactive roots."""
+
     def __init__(self, catalog: WorkerCatalog):
+        """Use the same catalog that issued the pins and API handles."""
         self._catalog = catalog
         self._pending: _Cleanup | None = None
 
     def release(self, pin: Pin, *, target: PublicationPort, points: PointsPort) -> ReleaseResult:
+        """Release one pin and preserve every root still used by another view."""
         self._check_target(target)
         return self._start(self._catalog.plan_release(pin), target, points)
 
     def release_handle(self, handle: object, *, target: PublicationPort,
                        points: PointsPort) -> ReleaseResult:
+        """Release the current module API hold on its original target."""
         self._check_target(target)
         return self._start(self._catalog.plan_release_handle(handle), target, points)
 
@@ -56,6 +69,7 @@ class Releaser:
         return self._advance(self._pending)
 
     def reconcile(self, operation_id: UUID, reply: Evidence | None = None) -> ReleaseResult:
+        """Resume cleanup by its original ID, waiting for evidence of uncertain effects."""
         state = self._pending
         if not state or operation_id != state.id:
             raise CatalogError("unknown release")

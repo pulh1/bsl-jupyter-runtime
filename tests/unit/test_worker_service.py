@@ -9,6 +9,7 @@ from onec_runtime.application.worker.inputs import RevisionSource, TemporaryModu
 from onec_runtime.application.worker.service import WorkerService
 from onec_runtime.bsl.module_catalog import SessionCommonModuleCatalog
 from onec_runtime.domain.worker.catalog import CatalogError
+from onec_runtime.domain.worker.composition import ModuleOrigin
 from onec_runtime.infrastructure.worker.epf import EpfPacker
 from onec_runtime.infrastructure.worker.metadata import ProjectMetadata
 from onec_runtime.infrastructure.worker.notebook import notebook_header
@@ -100,7 +101,7 @@ def test_invalid_reload_policy_is_rejected_before_initialization(policy):
     assert p["target"].events == []
 
 
-def test_new_project_name_conflicts_with_active_temporary_module(tmp_path):
+def test_new_project_name_requires_explicit_replacement_of_temporary_module(tmp_path):
     from test_bsl_module_catalog_lazy import _add_metadata
 
     _add_metadata(tmp_path, "А")
@@ -112,3 +113,14 @@ def test_new_project_name_conflicts_with_active_temporary_module(tmp_path):
     assert result.status == "rejected" and result.attempt_id is None
     assert service.snapshot() is first.snapshot
     assert p["target"].events.count("swap_root") == 1
+
+    saved = WorkerModuleUnit(module("Проба", METHOD.replace("7", "8"), 2))
+    updated = service.load_modules((saved,), **p)
+    assert updated.status == "confirmed"
+    selected, = updated.snapshot.modules
+    assert selected.origin == ModuleOrigin.PROJECT
+    assert selected.compiled.source == saved.source
+
+    reverse = service.load_modules((TemporaryModule("Проба", METHOD),), **p)
+    assert reverse.status == "rejected" and reverse.attempt_id is None
+    assert service.snapshot() is updated.snapshot

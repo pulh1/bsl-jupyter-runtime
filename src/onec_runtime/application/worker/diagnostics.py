@@ -11,6 +11,11 @@ from .ports import CompilationFailure
 
 @dataclass(frozen=True, slots=True, repr=False)
 class CompilationDiagnostic:
+    """Generated coordinates and any original source spans found in the candidate.
+
+    A missing or unmappable position leaves the contributions empty.
+    """
+
     module: str
     line: int | None
     column: int | None
@@ -19,6 +24,7 @@ class CompilationDiagnostic:
 
 
 def project_failure(artifacts: PublicationArtifacts, failure: CompilationFailure) -> CompilationDiagnostic:
+    """Map a target error through the rejected candidate's own source maps."""
     item = next(m for m in artifacts.modules if m.name == failure.module)
     ref = item.source.ref if item.source else None
     line, column = failure.line, failure.column

@@ -51,6 +51,12 @@ def prepare_modules(
     snapshot: WorkerSnapshot, sources: tuple[ModuleInput, ...], metadata: MetadataPort | None,
     catalog: WorkerCatalog, revisions: RevisionSource,
 ) -> WorkerComposition:
+    """Prepare the full composition for one mixed packet of module revisions.
+
+    Resolve names against the whole proposed selection. Reuse compiled code
+    for identical text while binding it to the submitted source revision.
+    PreparationError rejects the packet before any target action.
+    """
     packet = _sources(sources, revisions)
     selected = {item.name.casefold(): item for item in snapshot.modules}
     required = tuple(s.ref.unit_id for kind, s in packet.values() if kind == ModuleOrigin.PROJECT)

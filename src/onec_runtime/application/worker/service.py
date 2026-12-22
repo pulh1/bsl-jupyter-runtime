@@ -19,11 +19,24 @@ from .release import ReleaseResult, Releaser
 
 
 class WorkerService:
+    """Manage notebook methods and common modules through one catalog per session.
+
+    Each mutation uses the supplied target and breakpoint ports. A pending
+    operation keeps its original ports for reconciliation. Callers serialize
+    mutations and retain snapshots they need across publications.
+    """
+
     def __init__(
         self, session_id: UUID, metadata: MetadataPort | None, revisions: RevisionSource,
         packer: PackPort, header: str, *, runtime_generation: int = 1,
         context_generation: int = 1,
     ):
+        """Create an empty Worker with the session's source and packaging services.
+
+        Project metadata is optional for notebooks and temporary modules.
+        Share the revision source with the project reader when one is present.
+        The runtime and context generation numbers identify returned API handles.
+        """
         self._catalog = WorkerCatalog(session_id)
         self._publisher = Publisher(self._catalog)
         self._releaser = Releaser(self._catalog)
@@ -35,29 +48,59 @@ class WorkerService:
         self._context_generation = context_generation
 
     def snapshot(self) -> WorkerSnapshot:
+        """Return the current view or raise CatalogError while a transition is pending."""
         return self._catalog.snapshot()
 
     def status(self) -> CatalogStatus:
+        """Inspect publication and release state even when snapshot access is blocked."""
         return self._catalog.status()
 
     def retain(self, snapshot: WorkerSnapshot | None = None) -> Pin:
+        """Keep the current or an already held snapshot alive across root switches.
+
+        Release each returned pin separately. Passing an unavailable view or
+        calling before the first publication raises CatalogError.
+        """
         return self._catalog.retain(snapshot)
 
     def release(self, pin: Pin, *, target: PublicationPort, points: PointsPort) -> ReleaseResult:
+        """Release an independent pin on its original target.
+
+        The last hold on an inactive root can require breakpoint updates and
+        root removal. Use the returned operation ID to settle unfinished work.
+        """
         return self._releaser.release(pin, target=target, points=points)
 
     def release_handle(self, handle: WorkerGenerationHandle, *,
                        target: PublicationPort, points: PointsPort) -> ReleaseResult:
+        """Release the API hold without changing the active generation or other pins.
+
+        Supply the exact handle returned by the current module publication.
+        A stale, copied or already released handle raises CatalogError.
+        """
         return self._releaser.release_handle(handle, target=target, points=points)
 
     def reconcile(self, attempt_id: UUID, evidence: Evidence | None = None
                   ) -> PublicationResult | ReleaseResult:
+        """Continue a publication by attempt ID or a release by operation ID.
+
+        Supply matching evidence to settle an unknown remote effect. Without
+        evidence, only local work or cleanup known to have been refused can
+        be retried. An ID outside the pending operation raises CatalogError.
+        """
         if self._catalog.status().releasing:
             return self._releaser.reconcile(attempt_id, evidence)
         return self._publisher.reconcile(attempt_id, evidence)
 
     def publish_methods(self, declarations: tuple[MethodDecl, ...], *,
                         target: PublicationPort, points: PointsPort) -> PublicationResult:
+        """Merge compiled cell declarations into the notebook by method name.
+
+        An empty input or a source-map-only edit returns ``unchanged`` without
+        contacting the target. The returned snapshot carries the latest maps.
+        Executable changes publish the full composition under the strict
+        breakpoint policy.
+        """
         try:
             snapshot = self.snapshot()
             delta = self._catalog.plan_methods(snapshot, declarations)
@@ -71,6 +114,10 @@ class WorkerService:
 
     def load_path(self, path: str, *, target: PublicationPort, points: PointsPort,
                   policy: str = "strict") -> PublicationResult:
+        """Read a project module from its BSL file and publish it via ``load_modules``.
+
+        A missing project or an unreadable source rejects the request locally.
+        """
         if self._metadata is None:
             return PublicationResult("rejected", diagnostic="project_required")
         try:
@@ -82,6 +129,17 @@ class WorkerService:
     def load_modules(self, sources: tuple[ModuleInput | WorkerModuleUnit, ...], *,
                      target: PublicationPort, points: PointsPort,
                      policy: str = "strict") -> PublicationResult:
+        """Publish a nonempty tuple of project and temporary modules as one change.
+
+        Project revisions require metadata. Use ``TemporaryModule`` for text
+        without project files. To adopt a saved experiment, explicitly load
+        the project revision under the same name. The reverse transition is
+        forbidden. Omitted modules stay selected on successful publication.
+
+        With ``strict``, an incompatible enabled breakpoint blocks publication.
+        With ``reset_incompatible``, a successful publication removes incompatible
+        definitions, including disabled ones. Success returns an API handle.
+        """
         if policy not in ("strict", "reset_incompatible"):
             return PublicationResult("rejected", diagnostic="invalid_reload_policy")
         if not isinstance(sources, tuple):

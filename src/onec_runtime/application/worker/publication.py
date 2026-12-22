@@ -21,6 +21,14 @@ from .reconciliation import matches_action
 
 @dataclass(frozen=True, slots=True)
 class PublicationResult:
+    """Outcome of a request to update the Worker composition.
+
+    ``unchanged`` and ``confirmed`` carry a usable snapshot. A rejected request
+    may have a diagnostic but no attempt ID if it failed locally.
+    ``unknown`` awaits reconciliation. With ``points_pending`` the root switch
+    is confirmed and only the local breakpoint commit remains.
+    """
+
     status: Literal["unchanged", "confirmed", "rejected", "unknown", "points_pending"]
     snapshot: WorkerSnapshot | None = None
     attempt_id: UUID | None = None
@@ -30,6 +38,8 @@ class PublicationResult:
 
 @dataclass(slots=True, repr=False)
 class _Publication:
+    """State needed to resume one attempt at its first unsettled action."""
+
     target: PublicationPort
     points: PointsPort
     plan: TargetPlan
@@ -46,9 +56,11 @@ class _Publication:
 
     @property
     def index(self) -> int | None:
+        """Return a batch index only while awaiting a registration batch."""
         return self.batch if self.action == "stage_batch" else None
 
     def send(self) -> Evidence:
+        """Dispatch one staging, preparation, discard or breakpoint action."""
         match self.action:
             case "stage_batch":
                 return self.target.stage_batch(self.plan, self.batch)
@@ -72,7 +84,14 @@ class _Publication:
 
 
 class Publisher:
+    """Advance one candidate from local planning to a consistent catalog snapshot.
+
+    A confirmed root switch is final. If the subsequent breakpoint commit
+    fails, reconciliation resumes that local commit without repeating the switch.
+    """
+
     def __init__(self, catalog: WorkerCatalog):
+        """Use the session catalog as the sole owner of confirmed generations."""
         self._catalog = catalog
         self._pending: _Publication | None = None
 
@@ -82,6 +101,11 @@ class Publisher:
         points: PointsPort, policy: str,
         make_handle: Callable[[int, str], object] | None = None,
     ) -> PublicationResult:
+        """Start publication from the exact snapshot used to prepare the candidate.
+
+        Reject stale or busy state before dispatch. Only a fully confirmed
+        publication can expose the optional handle to the caller.
+        """
         attempt = uuid4()
         try:
             if snapshot is not self._catalog.snapshot():
@@ -107,6 +131,10 @@ class Publisher:
         return self._advance(self._pending)
 
     def reconcile(self, attempt_id: UUID, evidence: Evidence | None = None) -> PublicationResult:
+        """Settle the pending action or resume local work and known cleanup obligations.
+
+        Missing or unrelated evidence cannot settle an unknown remote action.
+        """
         state = self._pending
         if state is None or state.plan.attempt_id != attempt_id:
             raise CatalogError("no such publication")

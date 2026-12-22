@@ -6,6 +6,10 @@ def matches_action(
     result: Evidence, plan: TargetPlan, action: str, index: int | None,
     prepared: PreparedRoot | None,
 ) -> bool:
+    """Return whether a definite reply settles the expected publication action.
+
+    For confirmed root mutations, also match the prepared candidate or its plan.
+    """
     if not result.matches(plan, action, index):
         return False
     if result.outcome == "rejected":

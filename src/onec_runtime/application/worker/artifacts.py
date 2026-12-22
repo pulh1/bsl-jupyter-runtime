@@ -20,16 +20,28 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class PackedEpf:
+    """Reusable EPF bytes and the digest of those exact bytes."""
+
     payload: bytes = field(repr=False)
     sha256: str
 
 
 class PackPort(Protocol):
-    def pack(self, text: str) -> PackedEpf: ...
+    """Package generated BSL while preserving its source coordinates."""
+
+    def pack(self, text: str) -> PackedEpf:
+        """Return a verified EPF containing the supplied module text verbatim."""
+        ...
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ModuleArtifact:
+    """One named EPF with the source mapping for this publication.
+
+    Common modules carry a single source and map. The notebook module
+    carries placements for declarations that may come from different cells.
+    """
+
     name: str
     text: str
     packed: PackedEpf
@@ -40,6 +52,8 @@ class ModuleArtifact:
 
 @dataclass(frozen=True, slots=True)
 class PublicationArtifacts:
+    """All artifacts for one candidate, with a layout when notebook methods exist."""
+
     layout: NotebookLayout | None
     modules: tuple[ModuleArtifact, ...]
 
@@ -47,6 +61,7 @@ class PublicationArtifacts:
 def build_artifacts(
     snapshot: WorkerSnapshot, composition: WorkerComposition, packer: PackPort, header: str
 ) -> PublicationArtifacts:
+    """Bind reusable EPF bytes to the candidate's exact sources and method placements."""
     layout = None
     modules = []
     if composition.methods:

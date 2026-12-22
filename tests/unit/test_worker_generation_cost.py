@@ -1,16 +1,20 @@
 """Measure the actual producers, including cache misses and every staged item."""
 from collections import Counter
 from functools import wraps
+from uuid import uuid4
 
 from test_bsl_module_catalog_lazy import _add_metadata
 from test_worker_generation_flow import method, revisions
 from test_worker_service import worker, ports, METHOD
 from worker_cases import module
 from worker_cell_cases import cell
+from worker_target_cases import RootPeer
 from onec_runtime.application.worker import artifacts, preparation
 from onec_runtime.application.worker.inputs import TemporaryModule
 from onec_runtime.bsl.compilation.module import emission
+from onec_runtime.domain.worker.composition import ModuleOrigin
 from onec_runtime.infrastructure.worker import epf
+from onec_runtime.infrastructure.worker.target import TargetAdapter
 
 
 def observe(monkeypatch):
@@ -98,3 +102,37 @@ def test_replacing_temporary_keeps_project_cost_zero(tmp_path, monkeypatch):
     service.load_modules((TemporaryModule("ПробныеСкидки", METHOD.replace("7", "12")),), **p)
     selected = next(m for m in first.modules if m.name == "Расчёты")
     assert cost(selected, counts, p["target"].sent) == (0, 0, 0, 0, 0)
+
+
+def test_loading_saved_experiment_reuses_code_and_preserves_held_root(tmp_path, monkeypatch):
+    _add_metadata(tmp_path, "Расчёты")
+    service, peer = worker(tmp_path), RootPeer()
+    p = ports(TargetAdapter(uuid4(), peer))
+    caller = module("Расчёты", METHOD.replace("7", "Проба.F()"))
+    first = service.load_modules((caller, TemporaryModule("Проба", METHOD)), **p)
+    assert first.status == "confirmed"
+    pin = service.retain()
+    old_root = peer.active
+    info = _add_metadata(tmp_path, "Проба")
+    path = info.parent / "Проба" / "Ext" / "Module.bsl"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(METHOD.encode("utf-8-sig"))
+
+    calls = observe(monkeypatch)
+    peer.sent.clear()
+    result = service.load_path(str(path), **p)
+    assert result.status == "confirmed"
+    assert not calls and not peer.sent
+    assert result.snapshot.generation.number == 2
+    assert result.snapshot.generation.manifest_id != pin.snapshot.generation.manifest_id
+    assert result.snapshot.generation.registrations == pin.snapshot.generation.registrations
+    old = next(m for m in pin.snapshot.modules if m.name == "Проба")
+    new = next(m for m in result.snapshot.modules if m.name == "Проба")
+    assert old.origin == ModuleOrigin.TEMPORARY
+    assert new.origin == ModuleOrigin.PROJECT
+    assert new.compiled.source.ref.revision > old.compiled.source.ref.revision
+    assert peer.retained[pin.snapshot.generation.root_key] is old_root
+    assert peer.active["Modules"]["Проба"] is not old_root["Modules"]["Проба"]
+    edge, = result.snapshot.generation.composition.wiring
+    for root in (old_root, peer.active):
+        assert root["Modules"]["Расчёты"][edge.field] is root["Modules"]["Проба"]
