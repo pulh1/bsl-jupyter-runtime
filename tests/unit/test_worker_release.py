@@ -102,3 +102,17 @@ def test_release_debt_only_retries_rejected_stage():
     assert releases.reconcile(failed.operation_id).status == "confirmed"
     assert target.events.count("points") == count
     assert target.events.count("release_root") == 2
+
+
+def test_release_late_point_evidence():
+    from onec_runtime.application.worker.ports import Evidence
+    catalog, target, points, releases, publish = generations()
+    publish(1)
+    pin = catalog.retain()
+    publish(2)
+    target.lost.add("points")
+    lost = releases.release(pin, target=target, points=points)
+    assert lost.status == "unknown"
+    receipt = Evidence("points", lost.operation_id, target.target_id, "confirmed")
+    assert releases.reconcile(lost.operation_id, receipt).status == "confirmed"
+    assert points.observed == [("points", "confirmed")]

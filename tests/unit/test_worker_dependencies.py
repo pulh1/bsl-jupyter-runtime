@@ -11,7 +11,7 @@ STATIC = ("bsl.source", "bsl.compilation.assembly", "bsl.compilation.cell.compil
           "bsl.compilation.module.compiled_module")
 ALLOWED = {
     "domain": ("domain.worker", *STATIC),
-    "application": ("domain.worker", "application.worker", *STATIC, "bsl.compilation.module",
+    "application": ("domain.worker", "application.worker", "worker_models", *STATIC, "bsl.compilation.module",
                     "bsl.language.lexer", "bsl.language.parser_target"),
     "infrastructure": ("domain.worker", "application.worker", "infrastructure.worker", *STATIC,
                        "bsl.module_catalog", "configuration_source", "errors", "epf_container",

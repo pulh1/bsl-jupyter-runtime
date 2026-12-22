@@ -67,8 +67,11 @@ class Releaser:
 
     def _observe(self, state: _Cleanup, reply: Evidence) -> ReleaseResult:
         if (reply.attempt_id != state.id or reply.target_id != state.target.target_id
-                or reply.action != state.action or reply.outcome == "unknown"):
+                or reply.action != state.action or reply.index is not None
+                or reply.outcome not in ("confirmed", "rejected")):
             return ReleaseResult("unknown", state.id)
+        if state.action == "points":
+            state.points.observe(state.point_plan, state.action, reply.outcome)
         if reply.outcome == "rejected":
             state.awaiting = False
             return ReleaseResult("rejected", state.id)

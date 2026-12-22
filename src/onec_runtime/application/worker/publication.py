@@ -112,6 +112,7 @@ class Publisher:
 
     def _advance(self, state: _Publication, reply: Evidence | None = None) -> PublicationResult:
         attempt = state.plan.attempt_id
+        late = reply is not None
         while True:
             if state.action == "commit_points":
                 try:
@@ -135,6 +136,9 @@ class Publisher:
                     return PublicationResult("unknown", attempt_id=attempt)
             if not matches_action(reply, state.plan, state.action, state.index, state.root):
                 return PublicationResult("unknown", attempt_id=attempt)
+            if late and state.action in ("points", "restore"):
+                state.points.observe(state.point_plan, state.action, reply.outcome)
+            late = False
             if reply.outcome == "rejected":
                 if state.action in ("discard_root", "restore"):
                     # Only a proven lack of effect permits a new cleanup request.

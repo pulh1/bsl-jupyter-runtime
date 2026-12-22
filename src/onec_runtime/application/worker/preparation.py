@@ -36,7 +36,9 @@ def _sources(inputs: tuple[ModuleInput, ...], revisions: RevisionSource):
         if not isinstance(name, str) or not is_identifier(name):
             raise PreparationError("invalid_module_name")
         key = name.casefold()
-        if key in result or key == "worker" or key in WORKER_PLATFORM_GLOBALS:
+        if (key in result or key in WORKER_PLATFORM_GLOBALS
+                or key in {"worker", "runtimeworkeractivegeneration", "__onecworkerretainedroots"}
+                or key.startswith(("__jupyter1c_", "__onecworkerprepared_"))):
             raise PreparationError("module_name_conflict")
         if isinstance(item, TemporaryModule):
             ref = SourceRef(SourceUnitKind.MODULE, name, revisions.next(name), source_sha256(item.text))

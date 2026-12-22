@@ -107,6 +107,10 @@ class Points:
         self.active = ()
         self.installed = ()
         self.policy = None
+        self.observed = []
+
+    def observe(self, plan, action, outcome):
+        self.observed.append((action, outcome))
 
     def prepare(self, views, policy):
         self.policy = policy

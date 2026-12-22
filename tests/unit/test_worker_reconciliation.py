@@ -10,7 +10,7 @@ from test_worker_publication import environment
 
 @pytest.mark.parametrize("action", ["stage_batch", "prepare_root", "points", "swap_root"])
 def test_late_confirmation_without_replay(action):
-    catalog, target, _, publisher, run = environment()
+    catalog, target, points, publisher, run = environment()
     target.lost.add(action)
     unresolved = run()
     assert unresolved.status == "unknown" and unresolved.snapshot is None
@@ -29,6 +29,7 @@ def test_late_confirmation_without_replay(action):
     result = publisher.reconcile(unresolved.attempt_id, evidence)
     assert result.status == "confirmed"
     assert target.events.count(action) == 1
+    assert points.observed == ([("points", "confirmed")] if action == "points" else [])
     assert target.active.key == catalog.snapshot().generation.root_key
 
 
@@ -47,7 +48,7 @@ def test_workspace_commit_lost_after_swap():
 
 @pytest.mark.parametrize("action", ["restore", "discard_root"])
 def test_cleanup_unknown(action):
-    catalog, target, _, publisher, run = environment()
+    catalog, target, points, publisher, run = environment()
     target.reject.add("swap_root")
     target.lost.add(action)
     pending = run()
@@ -56,6 +57,7 @@ def test_cleanup_unknown(action):
             Evidence(action, pending.attempt_id, target.target_id, "confirmed"))
     assert publisher.reconcile(pending.attempt_id, late).status == "rejected"
     assert catalog.snapshot().generation is None and not target.prepared
+    assert points.observed == ([("restore", "confirmed")] if action == "restore" else [])
     assert target.events.count(action) == 1
 
 
