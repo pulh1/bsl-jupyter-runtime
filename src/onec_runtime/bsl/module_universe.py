@@ -13,6 +13,8 @@ from threading import RLock
 from typing import Any, Literal
 from weakref import ReferenceType, WeakKeyDictionary, ref
 
+from onec_runtime.bsl.compilation.module import emission
+from onec_runtime.bsl.compilation.module.semantics import WORKER_PLATFORM_GLOBALS
 from onec_runtime.bsl.language.access import Access
 from onec_runtime.bsl.language.lexer import BslLexError, tokenize
 from onec_runtime.bsl.module_catalog import (
@@ -25,7 +27,6 @@ from onec_runtime.bsl.language.parser_target import (
     PythonParserTarget,
     parse_raw_module,
 )
-from onec_runtime.bsl.platform_globals import WORKER_PLATFORM_GLOBALS
 from onec_runtime.bsl.source_maps import (
     MappedSource,
     SourceArtifactKind,
@@ -237,8 +238,7 @@ _SEMANTIC_ADMISSIONS_LOCK = RLock()
 def dependency_export_name(canonical_name: str) -> str:
     if not _is_bsl_identifier(canonical_name):
         raise ValueError("dependency canonical name is invalid")
-    digest = sha256(canonical_name.casefold().encode("utf-8")).hexdigest()[:12]
-    return f"__OnecDependency_{digest}"
+    return emission.dependency_export_name(canonical_name)
 
 
 def analyze_worker_module(

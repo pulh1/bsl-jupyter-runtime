@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from onec_runtime.bsl.compilation.module.semantics import WORKER_PLATFORM_GLOBALS
 from onec_runtime.bsl.module_catalog import (
     CommonModuleCatalogSnapshot,
     CommonModuleDescriptor,
 )
-from onec_runtime.bsl.platform_globals import WORKER_PLATFORM_GLOBALS
 from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.worker_projection_model import (
     BareName,
