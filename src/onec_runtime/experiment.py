@@ -6,6 +6,7 @@ from time import monotonic
 
 from onec_runtime.artifacts import ArtifactWriter, utc_now
 from onec_runtime.errors import BslExecutionError, ProtocolError
+from onec_runtime.infrastructure.worker.literals import bsl_string_literal
 from onec_runtime.processes import FileModeProcesses
 from onec_runtime.rdbg.session import RdbgSession, SessionState
 
@@ -13,13 +14,6 @@ from onec_runtime.rdbg.session import RdbgSession, SessionState
 INIT_COUNTER = 'e1cRuntimeКонтекст.Вставить("Счетчик", 0); Результат = e1cRuntimeКонтекст.Счетчик;'
 INCREMENT = 'e1cRuntimeКонтекст.Счетчик = e1cRuntimeКонтекст.Счетчик + 1; Результат = e1cRuntimeКонтекст.Счетчик;'
 RAISE_ERROR = 'ВызватьИсключение "planned-kernel-error";'
-
-
-def bsl_string_literal(value: str) -> str:
-    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
-    return " + Символы.ПС + ".join(
-        f'"{part.replace(chr(34), chr(34) * 2)}"' for part in normalized.split("\n")
-    )
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID
 
 from onec_runtime.errors import ProtocolError
-from onec_runtime.experiment import bsl_string_literal
+from onec_runtime.infrastructure.worker.literals import bsl_string_literal
 
 
 MAX_WORKER_STAGE_BATCH_SIZE = 10
@@ -246,6 +246,7 @@ class WorkerStageBatchOutcome:
     status: Literal["succeeded", "failed"]
     connected: tuple[WorkerStageRegistrationReceipt, ...]
     failure: WorkerStageFailure | None
+    logical_names: tuple[str, ...]
 
     def __post_init__(self) -> None:
         if (
@@ -388,7 +389,7 @@ def _exact_keys(value: object, expected: set[str]) -> dict[str, object]:
 
 
 def parse_worker_stage_batch_outcome(
-    payload: str,
+    payload: object,
     batch: WorkerStageBatch,
     *,
     batch_count: int,
@@ -415,7 +416,7 @@ def parse_worker_stage_batch_outcome(
             object_pairs_hook=_unique_object,
             parse_constant=_invalid_constant,
         )
-    except (json.JSONDecodeError, ProtocolError, RecursionError) as error:
+    except (ValueError, ProtocolError, RecursionError) as error:
         raise ProtocolError("Worker stage outcome is invalid") from error
     document = _exact_keys(
         document,
@@ -442,6 +443,7 @@ def parse_worker_stage_batch_outcome(
         or type(document["batch_count"]) is not int
         or document["batch_count"] != batch_count
         or document["batch_digest"] != digest
+        or type(document["status"]) is not str
         or document["status"] not in {"succeeded", "failed"}
         or type(document["connected"]) is not list
     ):
@@ -495,6 +497,8 @@ def parse_worker_stage_batch_outcome(
             orphan_url = raw_failure["orphan_url"]
             if orphan_url is False:
                 orphan_url = None
+            elif orphan_url is None or any(item.temp_storage_url == orphan_url for item in connected):
+                raise ProtocolError("Worker stage outcome is invalid")
             failure = WorkerStageFailure(
                 raw_failure["item_index"],
                 raw_failure["phase"],  # type: ignore[arg-type]
@@ -513,4 +517,5 @@ def parse_worker_stage_batch_outcome(
         status,  # type: ignore[arg-type]
         tuple(connected),
         failure,
+        tuple(entry.logical_name for entry in batch.entries[:len(connected)]),
     )

@@ -6,6 +6,7 @@ from uuid import UUID
 
 import pytest
 
+from onec_runtime.bsl.language.parser_target import PythonParserTarget, parse_raw_module
 from onec_runtime.errors import ProtocolError
 from onec_runtime.worker_stage_protocol import (
     MAX_WORKER_STAGE_BATCH_SIZE,
@@ -119,6 +120,7 @@ def test_instruction_stages_each_entry_and_returns_current_json_identity() -> No
         transaction_id=TRANSACTION,
     )
 
+    parse_raw_module(source, PythonParserTarget.from_generated())
     assert source.count("ВнешниеОбработки.Подключить") == 2
     assert source.count("ПоместитьВоВременноеХранилище") == 2
     assert source.count("Строка(ПоместитьВоВременноеХранилище") == 2
@@ -130,6 +132,14 @@ def test_instruction_stages_each_entry_and_returns_current_json_identity() -> No
     assert "onec-worker-stage-batch-receipt-v1" not in source
     assert "onec-worker-stage-batch-v1" not in source
     assert "RuntimeWorkerActiveGeneration" not in source
+
+
+def test_bsl_literal_preserves_quotes_and_normalizes_line_endings() -> None:
+    from onec_runtime.infrastructure.worker.literals import bsl_string_literal
+
+    literal = bsl_string_literal('а"б\r\n\rв\n')
+    assert literal == '"а""б" + Символы.ПС + "" + Символы.ПС + "в" + Символы.ПС + ""'
+    parse_raw_module(f"Результат = {literal};", PythonParserTarget.from_generated())
 
 
 def test_success_outcome_preserves_exact_ordered_urls() -> None:
@@ -145,6 +155,7 @@ def test_success_outcome_preserves_exact_ordered_urls() -> None:
     )
 
     assert outcome.status == "succeeded"
+    assert outcome.logical_names == ("Модуль0", "Модуль1")
     assert tuple(item.registration_name for item in outcome.connected) == tuple(
         item.registration_name for item in batch.entries
     )
@@ -175,6 +186,7 @@ def test_old_receipt_is_rejected_without_fallback() -> None:
         ("batch_count", 2),
         ("batch_digest", "f" * 64),
         ("status", "unknown"),
+        ("status", []),
     ),
 )
 def test_outcome_rejects_wrong_envelope_identity(field: str, value: object) -> None:
@@ -197,7 +209,8 @@ def test_outcome_rejects_duplicate_unknown_and_trailing_json() -> None:
     )
     unknown = payload.replace('"failure":false', '"failure":false,"extra":1')
 
-    for candidate in (duplicate, unknown, payload + " trailing"):
+    huge_integer = payload.replace('"schema_version":2', '"schema_version":' + '2' * 5000)
+    for candidate in (duplicate, unknown, huge_integer, payload + " trailing"):
         with pytest.raises(ProtocolError):
             parse_worker_stage_batch_outcome(
                 candidate, batch, batch_count=1, transaction_id=TRANSACTION
@@ -280,6 +293,20 @@ def test_failed_outcome_rejects_prefix_or_phase_outcome_mismatch() -> None:
             batch,
             batch_count=1,
             transaction_id=TRANSACTION,
+        )
+
+
+@pytest.mark.parametrize("orphan", [_url(0), None])
+def test_failed_receipt_rejects_duplicate_or_null_locator(orphan) -> None:
+    batch = WorkerStageBatch(0, (_entry(0), _entry(1)))
+    document = _document(batch, connected_count=1, failure={
+        "item_index": 1, "phase": "upload", "outcome": "known_pre_swap",
+        "diagnostic": "private",
+    })
+    document["failure"]["orphan_url"] = orphan
+    with pytest.raises(ProtocolError):
+        parse_worker_stage_batch_outcome(
+            _payload(document), batch, batch_count=1, transaction_id=TRANSACTION
         )
 
 
