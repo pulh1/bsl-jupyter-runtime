@@ -4,22 +4,22 @@ from dataclasses import dataclass
 from enum import StrEnum
 import json
 from threading import RLock
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4, uuid5
 
-from onec_runtime.bsl.source_maps import (
-    MappingRelation,
-    SourceSpan,
-    SourceUnitRef,
-)
-from onec_runtime.bsl.worker_reload_source_map import CompactReloadSourceMap
+from onec_runtime.bsl.source.artifacts import SourceRef
+from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.errors import ProtocolError
 from onec_runtime.rdbg.models import ModuleLocation, StackFrame, StopEvent, TargetId
 from onec_runtime.stop_routing import StopReason
-from onec_runtime.worker_universe import (
-    WorkerGenerationDebugView,
-    WorkerGenerationHandle,
-    WorkerModuleDebugView,
-)
+
+if TYPE_CHECKING:
+    from onec_runtime.execution.worker_points import PointPlan
+    from onec_runtime.worker_universe import (
+        WorkerGenerationDebugView,
+        WorkerGenerationHandle,
+        WorkerModuleDebugView,
+    )
 
 
 class WorkerBreakpointRejection(StrEnum):
@@ -53,7 +53,7 @@ class WorkerBreakpointReloadOutcome(StrEnum):
 @dataclass(frozen=True, slots=True)
 class WorkerBreakpoint:
     id: UUID
-    source_unit: SourceUnitRef
+    source_unit: SourceRef
     canonical_module: str
     line: int
     column: int | None = None
@@ -61,7 +61,7 @@ class WorkerBreakpoint:
     def __post_init__(self) -> None:
         if (
             type(self.id) is not UUID
-            or not isinstance(self.source_unit, SourceUnitRef)
+            or not isinstance(self.source_unit, SourceRef)
             or type(self.canonical_module) is not str
             or not self.canonical_module
             or self.canonical_module != self.canonical_module.casefold()
@@ -79,6 +79,8 @@ class WorkerBreakpointGenerationStatus:
     reason: WorkerBreakpointRejection | None
 
     def __post_init__(self) -> None:
+        from onec_runtime.worker_universe import WorkerGenerationHandle
+
         if (
             not isinstance(self.generation, WorkerGenerationHandle)
             or type(self.resolution) is not WorkerBreakpointResolution
@@ -140,6 +142,8 @@ class WorkerBreakpointReloadReport:
     catalog_version: int
 
     def __post_init__(self) -> None:
+        from onec_runtime.worker_universe import WorkerGenerationHandle
+
         if (
             type(self.transaction_id) is not UUID
             or not isinstance(self.candidate_handle, WorkerGenerationHandle)
@@ -220,6 +224,9 @@ class WorkerBreakpointPlan:
     next_snapshot: WorkerBreakpointCatalogSnapshot
 
     def __post_init__(self) -> None:
+        if self.next_views:
+            from onec_runtime.worker_universe import WorkerGenerationDebugView
+
         if (
             type(self.proposal_id) is not UUID
             or type(self.expected_catalog_version) is not int
@@ -314,14 +321,14 @@ class WorkerLineMapping:
 
 @dataclass(frozen=True, slots=True)
 class WorkerSourceLocation:
-    source_unit: SourceUnitRef
+    source_unit: SourceRef
     canonical_module: str
     line: int
     column: int | None
 
     def __post_init__(self) -> None:
         if (
-            not isinstance(self.source_unit, SourceUnitRef)
+            not isinstance(self.source_unit, SourceRef)
             or type(self.canonical_module) is not str
             or not self.canonical_module
             or self.canonical_module != self.canonical_module.casefold()
@@ -370,6 +377,8 @@ class WorkerMappedFrame:
     provenance: WorkerFrameProvenance
 
     def __post_init__(self) -> None:
+        from onec_runtime.worker_universe import WorkerGenerationHandle
+
         if (
             type(self.level) is not int
             or self.level < 0
@@ -415,6 +424,8 @@ class WorkerBreakpointBinding:
     location: ModuleLocation
 
     def __post_init__(self) -> None:
+        from onec_runtime.worker_universe import WorkerGenerationHandle
+
         if (
             type(self.breakpoint_id) is not UUID
             or not isinstance(self.generation, WorkerGenerationHandle)
@@ -488,6 +499,9 @@ def map_generated_line(
     view: WorkerModuleDebugView,
     line: int,
 ) -> WorkerSourceLocation | None:
+    from onec_runtime.bsl.source_maps import MappingRelation
+    from onec_runtime.worker_universe import WorkerModuleDebugView
+
     if type(view) is not WorkerModuleDebugView:
         raise TypeError("worker module debug view is required")
     if type(line) is not int or line < 1:
@@ -495,7 +509,7 @@ def map_generated_line(
     if view.visible_context is None:
         raise ProtocolError("Worker visible source context is unavailable")
 
-    exact: set[tuple[SourceUnitRef, int, int]] = set()
+    exact: set[tuple[SourceRef, int, int]] = set()
     saw_synthetic = False
     saw_unproven = False
     for offset in _generated_line_offsets(view, line):
@@ -536,12 +550,16 @@ def map_generated_line(
 
 def resolve_source_line(
     view: WorkerModuleDebugView,
-    source_unit: SourceUnitRef,
+    source_unit: SourceRef,
     line: int,
 ) -> WorkerLineMapping:
+    from onec_runtime.bsl.source_maps import MappingRelation
+    from onec_runtime.bsl.worker_reload_source_map import CompactReloadSourceMap
+    from onec_runtime.worker_universe import WorkerModuleDebugView
+
     if type(view) is not WorkerModuleDebugView:
         raise TypeError("worker module debug view is required")
-    if not isinstance(source_unit, SourceUnitRef):
+    if not isinstance(source_unit, SourceRef):
         raise TypeError("worker source unit is required")
     if source_unit not in view.source_units:
         raise ProtocolError("Worker source identity does not match the debug view")
@@ -618,7 +636,7 @@ def resolve_source_line(
 
 
 def _breakpoint_identity(
-    source_unit: SourceUnitRef,
+    source_unit: SourceRef,
     canonical_module: str,
     line: int,
     column: int | None,
@@ -682,6 +700,8 @@ class WorkerBreakpointCoordinator:
         self._snapshot = WorkerBreakpointCatalogSnapshot(0, (), frozenset())
 
     def set_views(self, views: tuple[WorkerGenerationDebugView, ...]) -> None:
+        from onec_runtime.worker_universe import WorkerGenerationDebugView
+
         if (
             type(views) is not tuple
             or any(type(view) is not WorkerGenerationDebugView for view in views)
@@ -702,7 +722,7 @@ class WorkerBreakpointCoordinator:
 
     def prepare_add(
         self,
-        source_unit: SourceUnitRef,
+        source_unit: SourceRef,
         canonical_module: str,
         line: int,
         *,
@@ -830,6 +850,8 @@ class WorkerBreakpointCoordinator:
         candidate_view: WorkerGenerationDebugView,
         policy: WorkerBreakpointReloadPolicy,
     ) -> WorkerBreakpointPlan:
+        from onec_runtime.worker_universe import WorkerGenerationDebugView
+
         if type(candidate_view) is not WorkerGenerationDebugView:
             raise TypeError("worker candidate debug view is required")
         if type(policy) is not WorkerBreakpointReloadPolicy:
@@ -893,6 +915,8 @@ class WorkerBreakpointCoordinator:
         self,
         remaining_views: tuple[WorkerGenerationDebugView, ...],
     ) -> WorkerBreakpointPlan:
+        from onec_runtime.worker_universe import WorkerGenerationDebugView
+
         if (
             type(remaining_views) is not tuple
             or any(
@@ -985,10 +1009,54 @@ class WorkerBreakpointCoordinator:
         with self._lock:
             return self._snapshot
 
+    def point_definitions(self) -> tuple[int, tuple[tuple[WorkerBreakpoint, bool], ...]]:
+        """Read one version of the existing definitions for a Worker publication."""
+        with self._lock:
+            return self._snapshot.catalog_version, self._definitions(self._snapshot)
+
+    def commit_points(self, plan: PointPlan) -> None:
+        """Publish only confirmed bindings. Retained source views belong to the catalog."""
+        with self._lock:
+            if plan.proposal_id in self._committed_proposals:
+                return
+            if self._snapshot.catalog_version != plan.expected_catalog_version:
+                raise ProtocolError("Worker breakpoint definitions changed")
+            version = self._snapshot.catalog_version + 1
+            removed = frozenset(plan.report.committed_removals if plan.report else ())
+            bindings = {binding.breakpoint_id: binding for binding in plan.resolutions}
+            statuses = []
+            for point, enabled in self._definitions(self._snapshot):
+                if point.id in removed:
+                    continue
+                binding = bindings[point.id]
+                if binding.locations:
+                    state = WorkerBreakpointResolution.RESOLVED
+                    reason = None
+                elif binding.reason == "source_identity_mismatch":
+                    state = WorkerBreakpointResolution.PENDING
+                    reason = WorkerBreakpointRejection.SOURCE_REVISION_NOT_ADMITTED
+                elif binding.reason in ("module_not_in_candidate", None):
+                    state = WorkerBreakpointResolution.PENDING
+                    reason = WorkerBreakpointRejection.NO_RETAINED_COMPATIBLE_ARTIFACT
+                else:
+                    state = WorkerBreakpointResolution.REJECTED
+                    reason = WorkerBreakpointRejection(binding.reason)
+                statuses.append(WorkerBreakpointStatus(
+                    point, enabled, state, reason, (),
+                    len(binding.locations) if enabled else 0, version,
+                ))
+            self._snapshot = WorkerBreakpointCatalogSnapshot(
+                version, tuple(statuses), self._snapshot.tombstone_ids | removed,
+            )
+            self._installed_slots = frozenset(plan.desired.worker_slots)
+            self._committed_proposals.add(plan.proposal_id)
+
     def bindings_for_view(
         self,
         view: WorkerGenerationDebugView,
     ) -> tuple[WorkerBreakpointBinding, ...]:
+        from onec_runtime.worker_universe import WorkerGenerationDebugView
+
         if type(view) is not WorkerGenerationDebugView:
             raise TypeError("worker generation debug view is required")
         with self._lock:
@@ -1039,14 +1107,14 @@ class WorkerBreakpointCoordinator:
 
     @staticmethod
     def _validate_request(
-        source_unit: SourceUnitRef,
+        source_unit: SourceRef,
         canonical_module: str,
         line: int,
         *,
         enabled: bool,
         column: int | None,
     ) -> None:
-        if not isinstance(source_unit, SourceUnitRef):
+        if not isinstance(source_unit, SourceRef):
             raise TypeError("worker breakpoint source unit is required")
         if type(canonical_module) is not str or not canonical_module:
             raise ValueError("worker breakpoint module is required")
@@ -1272,6 +1340,8 @@ def require_exact_worker_module_or_native(
     location: ModuleLocation,
     view: WorkerGenerationDebugView,
 ) -> WorkerModuleDebugView | None:
+    from onec_runtime.worker_universe import WorkerGenerationDebugView
+
     if type(location) is not ModuleLocation:
         raise TypeError("debug module location is required")
     if type(view) is not WorkerGenerationDebugView:
@@ -1311,6 +1381,8 @@ def mint_worker_frame(
     module: WorkerModuleDebugView,
     raw_frame: StackFrame,
 ) -> WorkerMappedFrame:
+    from onec_runtime.worker_universe import WorkerGenerationDebugView, WorkerModuleDebugView
+
     if (
         type(level) is not int
         or level < 0
@@ -1373,6 +1445,8 @@ def map_worker_stop(
     bindings: tuple[WorkerBreakpointBinding, ...],
     reason: StopReason = StopReason.USER_BREAKPOINT,
 ) -> RuntimeDebugStop:
+    from onec_runtime.worker_universe import WorkerGenerationDebugView
+
     if type(operation_id) is not int or operation_id < 0:
         raise ValueError("debug stop operation id is invalid")
     if type(view) is not WorkerGenerationDebugView:

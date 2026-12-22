@@ -16,7 +16,11 @@ class BreakpointWorkspaceOutcomeUnknown(ProtocolError):
     """The debugger may have applied a workspace whose receipt was not observed."""
 
 
-class _BreakpointSession(Protocol):
+class StaleWorkspace(ProtocolError):
+    """A proposal no longer belongs to the confirmed workspace."""
+
+
+class BreakpointSession(Protocol):
     def set_breakpoints(self, locations: tuple[ModuleLocation, ...]) -> None: ...
 
 
@@ -138,13 +142,14 @@ class BreakpointWorkspaceController:
         "_confirmed",
         "_lock",
         "_prepared",
+        "_pending",
         "_session",
         "_unknown",
     )
 
     def __init__(
         self,
-        session: _BreakpointSession,
+        session: BreakpointSession,
         initial: WorkspaceSnapshot,
     ) -> None:
         if type(initial) is not WorkspaceSnapshot:
@@ -152,6 +157,7 @@ class BreakpointWorkspaceController:
         self._session = session
         self._confirmed = initial
         self._unknown = False
+        self._pending: WorkspaceSnapshot | None = None
         self._prepared: dict[int, WorkspaceSnapshot] = {}
         self._lock = RLock()
 
@@ -187,11 +193,24 @@ class BreakpointWorkspaceController:
             self._prepared[id(snapshot)] = snapshot
             return snapshot
 
+    def prepare_worker(
+        self, base: WorkspaceSnapshot, slots: tuple[ModuleLocation, ...],
+    ) -> WorkspaceSnapshot:
+        """Change only the Worker group of the exact workspace used for planning."""
+        with self._lock:
+            self.require_confirmed()
+            if self._confirmed is not base:
+                raise StaleWorkspace("Worker breakpoint proposal has a stale base")
+            return self.prepare(
+                captures=base.captures, ordinary_users=base.ordinary_users,
+                worker_slots=slots, shielded=base.shielded,
+            )
+
     def install(
         self,
         snapshot: WorkspaceSnapshot,
         *,
-        port: _BreakpointSession | None = None,
+        port: BreakpointSession | None = None,
     ) -> WorkspaceInstallReceipt:
         """Install through the current operation's port when one is supplied."""
         if type(snapshot) is not WorkspaceSnapshot:
@@ -202,7 +221,7 @@ class BreakpointWorkspaceController:
                 self._prepared.get(id(snapshot)) is not snapshot
                 or snapshot.version != self._confirmed.version + 1
             ):
-                raise ProtocolError("Breakpoint workspace proposal is stale or foreign")
+                raise StaleWorkspace("Breakpoint workspace proposal is stale or foreign")
             del self._prepared[id(snapshot)]
             if snapshot.effective_locations != self._confirmed.effective_locations:
                 setter = getattr(
@@ -216,6 +235,7 @@ class BreakpointWorkspaceController:
                     setter(snapshot.effective_locations)
                 except BaseException as error:
                     self._unknown = True
+                    self._pending = snapshot
                     self._prepared.clear()
                     raise BreakpointWorkspaceOutcomeUnknown(
                         "Worker breakpoint workspace outcome is unknown"
@@ -228,6 +248,16 @@ class BreakpointWorkspaceController:
             }
             return WorkspaceInstallReceipt(snapshot.version, snapshot.digest)
 
+    def reconcile(self, proposal: WorkspaceSnapshot, *, installed: bool) -> None:
+        """Accept a late result only for the replacement whose outcome was lost."""
+        with self._lock:
+            if self._pending is None or self._pending is not proposal:
+                raise StaleWorkspace("No matching pending breakpoint installation")
+            if installed:
+                self._confirmed = proposal
+            self._pending = None
+            self._unknown = False
+
     def require_confirmed(self) -> None:
         with self._lock:
             if self._unknown:
@@ -238,11 +268,12 @@ class BreakpointWorkspaceController:
     def quarantine(self) -> None:
         with self._lock:
             self._unknown = True
+            self._pending = None
             self._prepared.clear()
 
     def _adopt_confirmed_session(
         self,
-        session: _BreakpointSession,
+        session: BreakpointSession,
         effective_locations: tuple[ModuleLocation, ...],
     ) -> None:
         """Bind a recovered session after it replayed the exact confirmed workspace."""
@@ -256,4 +287,5 @@ class BreakpointWorkspaceController:
                 raise ProtocolError("Recovered breakpoint workspace does not match")
             self._session = session
             self._unknown = False
+            self._pending = None
             self._prepared.clear()
