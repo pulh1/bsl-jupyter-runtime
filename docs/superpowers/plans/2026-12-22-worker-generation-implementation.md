@@ -1,6 +1,6 @@
 # Поколения Worker. План реализации второго этапа
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+**Состояние на 22 декабря 2026 года.** Реализованы задачи 1–14 до границы `invoke(instruction)`. Ниже сохранён исходный порядок работ. [Результаты проверок](#результаты-проверок) отдельно отражают состояние общего прогона и проверки на 1С.
 
 **Цель** — из готовых объявлений методов или ревизий общих модулей получить согласованный снимок Worker либо точный исход неуспешной публикации.
 
@@ -28,7 +28,7 @@
 | [Срок жизни регистрации](../../../src/onec_runtime/worker_universe.py#L2702) длиннее срока жизни корня | До завершения точной цели сохранить подтверждённую регистрацию даже при нуле владельцев корня. Задачи 9, 12 |
 | Старые владельцы хранят несколько изменяемых копий состава | Только `WorkerCatalog` подтверждает публикацию и выдаёт удержания. Задачи 5, 13 |
 | Последующая загрузка способна вернуть карту исходной публикации | Обе операции подготовки используют актуальные привязки из снимка. Задачи 4, 5, 14 |
-| [Существующая проекция](../../../src/onec_runtime/bsl/full_ast_worker_projection.py#L186) теряет форму обращения | В задачах 1 и 2 различить `М.F()` и `М().F()` до объединения по имени. Внутренняя функция `М()` не затеняет общий модуль `М` |
+| [Прежняя проекция](../../../src/onec_runtime/bsl/full_ast_worker_projection.py#L21) теряет форму обращения | В задачах 1 и 2 различить `М.F()` и `М().F()` до объединения по имени. Внутренняя функция `М()` не затеняет общий модуль `М` |
 
 ## Фокус проверки
 
@@ -59,7 +59,7 @@
 
 ### Задача 1. Проекция серверного модуля · W3, W15
 
-**Файлы** `src/onec_runtime/bsl/compilation/module/syntax.py`, `src/onec_runtime/bsl/compilation/module/preprocessor.py`, `src/onec_runtime/bsl/worker_preprocessor.py`, `src/onec_runtime/bsl/full_ast_worker_projection.py`, `src/onec_runtime/bsl/AGENTS.md`, `tests/unit/worker_cases.py`.
+**Файлы** `src/onec_runtime/bsl/compilation/module/syntax.py`, `src/onec_runtime/bsl/compilation/module/preprocessor.py` (перенесён из `bsl/worker_preprocessor.py`), `src/onec_runtime/bsl/full_ast_worker_projection.py`, `src/onec_runtime/bsl/AGENTS.md`, `tests/unit/worker_cases.py`.
 
 **Тесты** `tests/unit/test_worker_module_syntax.py`, `tests/unit/test_bsl_architecture.py`, `tests/unit/test_bsl_runtime_import_closure.py`, `tests/unit/test_bsl_worker_preprocessor.py`, `tests/unit/test_bsl_full_ast_worker_projection.py`.
 
@@ -333,3 +333,12 @@ assert delta.bindings[0].source is a2[0].source
 4. **Отдельная квалификация 1С** возможна при явном разрешении, установленной совместимой платформе, временной базе и выполненных предусловиях существующего контура. Для `ONEC_RUN_WORKER_UNIVERSE_INTEGRATION=1` использовать `uv run python -m pytest tests/integration/test_worker_generation_1c.py -q -rs`. Если доступны прежние зависимости, дополнительно проверить `uv run python -m pytest tests/integration/test_worker_universe_1c.py -k original_overloaded_cycle_and_registration_coexistence_live -q -rs`. Хранить материалы запуска за пределами репозитория. Явно различать успех, пропуск и несовместимость условий. Полная проверка ноутбука и исполнительных маршрутов здесь не заявляется.
 
 Готовность отмечать отдельно для статических пакетов, публикации с управляемой целью и квалификации на 1С. Сборка сеанса и запуск пользовательских инструкций ячейки остаются за границей этапа.
+
+### Результаты проверок
+
+- В 29 файлах из задач 1–14 прошли все 345 тестов. Они покрывают статические пакеты, направления зависимостей и публикацию через [WorkerService](../../../src/onec_runtime/application/worker/service.py) на управляемой цели.
+- [Проверка стоимости замены](../../../tests/unit/test_worker_generation_cost.py) зафиксировала ноль разборов, разрешений имён, генераций, упаковок и отправок неизменённых модулей. Контрольная дополнительная упаковка А вызвала падение именно на четвёртом счётчике.
+- После ревью добавлены проверки карты отклонённого кандидата, политики загрузки, конфликта временного имени с новым модулем проекта, блокировки до запуска инициализаторов и различения ответов на повторное удаление.
+- Общий прогон `uv run python -m pytest tests/unit -q` остановился на 169 ошибках сбора. До реализации была 171 ошибка. Причины у оставшихся совпали. Снова собираются `test_toolchain.py` и `test_worker_stage_protocol.py`.
+- При запуске с `--continue-on-collection-errors` прошли 2 042 теста, 41 пропущен. Все 268 падений и 57 ошибок подготовки тестов воспроизвелись при запуске затронутых файлов на `2683106`. Вместе со сбором это 226 ошибок.
+- В [интеграционном наборе](../../../tests/integration/test_worker_generation_1c.py) собраны три сценария. На 1С их не запускали. Для проверки нужен внешний поставщик фикстуры `worker_generation_invoke` с разрешённой одноразовой базой.

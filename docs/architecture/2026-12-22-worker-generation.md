@@ -137,18 +137,20 @@ flowchart TD
 
 ## Как разделить существующий код
 
-| Сегодняшняя точка входа | Что сохранить и куда перенести при реализации |
+| Исходная точка входа | Распределение ответственности |
 |---|---|
-| [Проекция общего модуля](../../src/onec_runtime/bsl/full_ast_worker_projection.py#L357), [разрешение имён](../../src/onec_runtime/bsl/worker_dependency_resolver.py#L73), [подготовка текста](../../src/onec_runtime/bsl/module_universe.py#L967) | Семантику и генерацию одного модуля в `compilation/module`. Измерение времени остаётся у вызывающего приложения. |
+| [Проекция общего модуля](../../src/onec_runtime/bsl/full_ast_worker_projection.py#L32), [разрешение имён](../../src/onec_runtime/bsl/worker_dependency_resolver.py#L73), [подготовка текста](../../src/onec_runtime/bsl/module_universe.py#L967) | [Проекция](../../src/onec_runtime/bsl/compilation/module/syntax.py#L83), [семантика](../../src/onec_runtime/bsl/compilation/module/semantics.py#L102) и [генерация одного модуля](../../src/onec_runtime/bsl/compilation/module/emission.py) в `compilation/module`. Измерение времени остаётся у вызывающего приложения. |
 | [Каталог конфигурации](../../src/onec_runtime/bsl/module_catalog.py#L28) | Чтение Designer и EDT в инфраструктуре. Неизменяемые факты об именах и областях доступны компилятору. Правило совместимости последовательных снимков принадлежит каталогу Worker. |
 | [Программная загрузка](../../src/onec_runtime/session.py#L2002) | Различать проектные и явно временные входы до запроса метаданных. Пакет из одних временных модулей доступен без `source_root`. Вместо фиктивных XML использовать факты о составе Worker. |
 | [Разрешение имён при росте каталога](../../src/onec_runtime/execution/worker_catalog_resolver.py#L147) | Сохранить сбор имён для ленивого запроса и правила областей видимости. Убрать повторный анализ подтверждённых модулей по новой ревизии каталога и передачу прежнего плана ради локальных имён. В новом составе использовать готовые логические зависимости. |
-| [Методы ноутбука](../../src/onec_runtime/execution/worker_activation.py#L458), [упаковка](../../src/onec_runtime/worker_epf.py#L205) | Убрать повторное переписывание методов. Окончательный текст формирует `assembly`, контейнер создаёт инфраструктура. |
+| [Методы ноутбука](../../src/onec_runtime/execution/worker_activation.py#L458), [упаковка файла](../../src/onec_runtime/worker_epf.py#L11) | [Компоновщик](../../src/onec_runtime/bsl/compilation/assembly/layout.py) размещает готовые методы дословно. [Упаковщик EPF](../../src/onec_runtime/infrastructure/worker/epf.py#L78) сохраняет текст, по которому построена карта. |
 | [Загрузка общих модулей](../../src/onec_runtime/execution/worker_module_lifecycle.py#L182), [публикация модулей](../../src/onec_runtime/execution/worker_activation.py#L286) и [методов](../../src/onec_runtime/execution/worker_activation.py#L475) | Два входа приложения, одна операция публикации. Подтверждённые состав и поколение читаются из одного `WorkerCatalog`. |
 | [Реестр поколений](../../src/onec_runtime/worker_universe.py#L1388), [серверный реестр](../../src/onec_runtime/worker_universe.py#L2674) | Правила поколений и удержаний в домене. Протокол действий в приложении. Привязка физической регистрации к конкретной цели и разбор квитанций в инфраструктуре. |
 | [Общее рабочее пространство точек](../../src/onec_runtime/execution/worker_breakpoint_workspace.py#L67) | Согласовывать установки через `PointsPort`. У определений точек остаётся один владелец. |
 
 ## Граница поставки
+
+Точка входа второго этапа — [WorkerService](../../src/onec_runtime/application/worker/service.py). Операции `publish_methods`, `load_modules` и `load_path` используют один [каталог](../../src/onec_runtime/domain/worker/catalog.py). Для конкретной цели вызывающая сторона передаёт [адаптер с операцией invoke(instruction)](../../src/onec_runtime/infrastructure/worker/target.py) и [порт точек останова](../../src/onec_runtime/execution/worker_points.py). [Сквозные тесты](../../tests/unit/test_worker_generation_flow.py) показывают смену состава, удержание поколения и возврат к исходнику отклонённого кандидата.
 
 На выходе доступен согласованный снимок с поколением, составом, экспортами, связями и картами исходников. Если изменились только привязки методов к исходникам, каталог выдаёт новый снимок того же поколения. При отказе или неизвестном исходе приложение сообщает [результат попытки](../superpowers/specs/2026-12-22-worker-generation-design.md#как-определить-исход).
 
