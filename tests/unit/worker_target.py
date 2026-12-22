@@ -102,6 +102,9 @@ class Target:
 
 
 class Points:
+    def require_available(self):
+        pass
+
     def __init__(self, target):
         self.target = target
         self.active = ()

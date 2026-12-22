@@ -54,6 +54,12 @@ def invoke(request: pytest.FixtureRequest) -> Callable[[str], str]:
 
 
 class _NoBreakpoints:
+    def require_available(self):
+        pass
+
+    def observe(self, plan, action, outcome):
+        pass
+
     def prepare(self, views, policy):
         return ()
 

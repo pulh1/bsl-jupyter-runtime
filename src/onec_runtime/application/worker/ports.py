@@ -30,6 +30,14 @@ class PreparedRoot:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class CompilationFailure:
+    module: str
+    registration_name: str
+    line: int | None = None
+    column: int | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Evidence:
     action: str
     attempt_id: UUID
@@ -60,7 +68,12 @@ class PointsRejected(Exception):
     """A proven incompatibility or rejection without an uncertain installation."""
 
 
+class PointsUnavailable(PointsRejected):
+    """An earlier installation has no confirmed outcome."""
+
+
 class PointsPort(Protocol):
+    def require_available(self) -> None: ...
     def prepare(self, views: tuple[WorkerSnapshot, ...], policy: str) -> object: ...
     def install(self, plan: object) -> None: ...
     def commit(self, plan: object) -> None: ...

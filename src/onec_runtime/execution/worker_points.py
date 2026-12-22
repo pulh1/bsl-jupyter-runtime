@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID, uuid4
 
-from onec_runtime.application.worker.ports import PointsRejected
+from onec_runtime.application.worker.ports import PointsRejected, PointsUnavailable
 from onec_runtime.breakpoint_workspace import (
     BreakpointWorkspaceController,
     BreakpointWorkspaceOutcomeUnknown,
@@ -217,10 +217,16 @@ class WorkerPoints:
         self._pending: _Pending | None = None
         self.last_reload_report: ReloadReport | None = None
 
+    def require_available(self) -> None:
+        try:
+            self._workspace.require_confirmed()
+        except BreakpointWorkspaceOutcomeUnknown as error:
+            raise PointsUnavailable() from error
+
     def prepare(self, views: tuple[WorkerSnapshot, ...], policy: str) -> PointPlan:
         if policy not in ("strict", "reset_incompatible", "release"):
             raise PointsRejected("Invalid Worker reload policy")
-        self._workspace.require_confirmed()
+        self.require_available()
         previous = self._workspace.confirmed_snapshot
         version, definitions = self._definitions.point_definitions()
         projections = {}

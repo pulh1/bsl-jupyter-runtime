@@ -55,6 +55,8 @@ def build_prepare(manifest: Manifest, attempt_id: UUID, previous_root: str) -> s
     items = local("СписокWorker")
     root = local("КореньWorker")
     error = local("ОшибкаWorker")
+    marker = local("МеткаWorker")
+    location = local("ПозицияWorker")
     lines = [
         f'{creating} = "";',
         f"{candidate} = Неопределено;",
@@ -109,9 +111,14 @@ def build_prepare(manifest: Manifest, attempt_id: UUID, previous_root: str) -> s
         f'Результат = {literal(head + "rejected")};',
         f'Если {creating} <> "" Тогда',
         f"{error} = ПодробноеПредставлениеОшибки(ИнформацияОбОшибке());",
+        f'{marker} = "{{ВнешняяОбработка." + {creating} + ".МодульОбъекта(";',
         f'Если СтрЗаканчиваетсяНа(СокрЛП({error}), "[ОшибкаКомпиляцииВстроенногоЯзыка]") '
-        f'И СтрНайти({error}, "{{ВнешняяОбработка." + {creating} + ".МодульОбъекта(") > 0 Тогда',
+        f'И СтрНайти({error}, {marker}) > 0 Тогда',
         f'Результат = {literal(head + "compile|")} + {creating};',
+        f'{location} = Сред({error}, СтрНайти({error}, {marker}) + СтрДлина({marker}), 24);',
+        f'Если СтрНайти({location}, ")") > 0 Тогда',
+        f'Результат = Результат + "|" + Лев({location}, СтрНайти({location}, ")") - 1);',
+        "КонецЕсли;",
         "КонецЕсли;",
         "КонецЕсли;",
         "КонецПопытки;",
@@ -197,16 +204,16 @@ def _remove(head: str, guards: list[str], mutation: str) -> str:
     ))
 
 
-def build_discard(prepared: PreparedRoot) -> str:
+def build_discard(prepared: PreparedRoot, dispatch_id: UUID) -> str:
     plan = prepared.plan
     return _remove(
-        prefix("discard_root", plan, plan.attempt_id, plan.previous_root),
+        prefix("discard_root", plan, plan.attempt_id, plan.previous_root, dispatch_id),
         _prepared_guard(plan),
         f"{_CONTEXT}.Удалить({_candidate_key(plan.attempt_id)});",
     )
 
 
-def build_release(root: WorkerGeneration, operation_id: UUID) -> str:
+def build_release(root: WorkerGeneration, operation_id: UUID, dispatch_id: UUID) -> str:
     key = literal(root.root_key)
     guards = [
         "УдержанияWorker = Неопределено;",
@@ -222,6 +229,6 @@ def build_release(root: WorkerGeneration, operation_id: UUID) -> str:
         _guard(f"УдаляемыйWorker.ManifestSha256 <> {literal(root.manifest_id)}"),
     ]
     return _remove(
-        prefix("release_root", root, operation_id, ""),
+        prefix("release_root", root, operation_id, "", dispatch_id),
         guards, f"УдержанияWorker.Удалить({key});",
     )

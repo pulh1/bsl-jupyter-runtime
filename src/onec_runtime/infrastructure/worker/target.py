@@ -6,15 +6,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from hashlib import sha256
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from onec_runtime.application.worker.artifacts import PublicationArtifacts
-from onec_runtime.application.worker.ports import Evidence, PreparedRoot, TargetPlan
+from onec_runtime.application.worker.ports import CompilationFailure, Evidence, PreparedRoot, TargetPlan
 from onec_runtime.bsl.source.artifacts import OriginalSource
 from onec_runtime.domain.worker.composition import WorkerComposition
 from onec_runtime.domain.worker.generation import WorkerGeneration
 
-from .receipts import CompilationFailure, Manifest, Release, decode
+from .receipts import Manifest, Release, decode
 from .registrations import RegistrationStore, registration_name
 from .roots import build_discard, build_prepare, build_release, build_swap
 from .stage import StageAdapter, invoke_once
@@ -110,16 +110,21 @@ class TargetAdapter:
         return self._send("swap_root", prepared, build_swap(prepared, retain_previous))
 
     def discard_root(self, prepared: PreparedRoot) -> Evidence:
-        return self._send("discard_root", prepared, build_discard(prepared))
+        # Cleanup may be retried after a rejection under the same operation.
+        dispatch = uuid4()
+        return self._send("discard_root", prepared, build_discard(prepared, dispatch), dispatch)
 
     def release_root(self, root: WorkerGeneration, operation_id: UUID) -> Evidence:
+        dispatch = uuid4()
         return self._send(
-            "release_root", Release(root, operation_id), build_release(root, operation_id),
+            "release_root", Release(root, operation_id), build_release(root, operation_id, dispatch),
+            dispatch,
         )
 
-    def _send(self, action: str, expected: PreparedRoot | Release, instruction: str) -> Evidence:
+    def _send(self, action: str, expected: PreparedRoot | Release, instruction: str,
+              dispatch_id: UUID | None = None) -> Evidence:
         self._store.require_active()
-        self._pending = partial(decode, action, expected)
+        self._pending = partial(decode, action, expected, dispatch_id=dispatch_id)
         return self.receive(invoke_once(self._invoke, instruction))
 
     def receive(self, raw: object) -> Evidence:

@@ -143,3 +143,40 @@ def test_temporary_lifetime_and_unknown_isolation():
     assert result.snapshot.modules[0].compiled.source.text == new.text
     assert pin.snapshot.modules[0].compiled.source.text == METHOD
     assert worker().snapshot().generation is None
+
+
+def test_compilation_failure_uses_rejected_revision_and_its_map():
+    service, peer = worker(), RootPeer()
+    p = ports(TargetAdapter(uuid4(), peer))
+    first = service.load_modules((TemporaryModule("М", METHOD),), **p)
+    peer.fail_creation = len(peer.created)
+    peer.failure_position = "2, 1"
+    updated = TemporaryModule("М", "// next\r\n" + METHOD.replace("7", "88"))
+    failed = service.load_modules((updated,), **p)
+    assert failed.status == "rejected"
+    assert service.snapshot() is first.snapshot
+    diagnostic = failed.diagnostic
+    assert diagnostic.module == "М"
+    assert (diagnostic.line, diagnostic.column) == (2, 1)
+    part, = diagnostic.contributions
+    assert part.source.ref.revision == 2 and part.source.text == updated.text
+    assert part.projection.hits[0].origin.start == len("// next\r\n")
+    assert updated.text not in repr(diagnostic)
+    assert "ОшибкаКомпиляции" not in peer.response
+
+
+def test_notebook_failure_projects_offset_in_second_method():
+    service, peer = worker(), RootPeer()
+    p = ports(TargetAdapter(uuid4(), peer))
+    a = cell(method("F", 123), "A", 1)
+    initial = service.publish_methods(a, **p).snapshot
+    b = cell(method("H", 456), "B", 2)
+    peer.fail_creation = len(peer.created)
+    line = initial.layout.text.count("\n") + 3
+    peer.failure_position = f"{line},5"
+    failed = service.publish_methods(b, **p)
+    assert failed.status == "rejected"
+    part, = failed.diagnostic.contributions
+    assert part.source is b[0].source
+    assert part.projection.hits[0].origin.start == part.source.text.index("Возврат")
+    assert service.snapshot() is initial

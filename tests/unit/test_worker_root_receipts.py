@@ -117,3 +117,44 @@ def test_ended_store_cannot_dispatch_staged_bytes():
     with pytest.raises(ValueError, match="ended"):
         target.stage_batch(plan, 0)
     assert peer.sent == []
+
+
+def test_old_release_rejection_cannot_settle_later_removal():
+    from test_worker_service import METHOD, ports, worker
+
+    peer = RootPeer()
+    target = TargetAdapter(uuid4(), peer)
+    service, p = worker(), ports(target)
+    service.publish_methods(cell(METHOD, "A", 1), **p)
+    pin = service.retain()
+    service.publish_methods(cell(METHOD.replace("7", "9"), "A", 2), **p)
+    key = pin.snapshot.generation.root_key
+    held = peer.retained.pop(key)
+    debt = service.release(pin, **p)
+    assert debt.status == "rejected"
+    old = peer.response
+
+    peer.retained[key] = held
+    peer.lose = True
+    assert service.reconcile(debt.operation_id).status == "unknown"
+    assert key not in peer.retained
+    assert target.receive(old).outcome == "unknown"
+    late = target.receive(peer.response)
+    assert service.reconcile(debt.operation_id, late).status == "confirmed"
+
+
+def test_old_discard_rejection_cannot_settle_later_removal():
+    peer = RootPeer()
+    target = TargetAdapter(uuid4(), peer)
+    prepared = prepare(target, notebook())
+    key = f"__OnecWorkerPrepared_{prepared.plan.attempt_id.hex}"
+    candidate = peer.context.pop(key)
+    assert target.discard_root(prepared).outcome == "rejected"
+    old = peer.response
+
+    peer.context[key] = candidate
+    peer.lose = True
+    assert target.discard_root(prepared).outcome == "unknown"
+    assert key not in peer.context
+    assert target.receive(old).outcome == "unknown"
+    assert target.receive(peer.response).outcome == "confirmed"

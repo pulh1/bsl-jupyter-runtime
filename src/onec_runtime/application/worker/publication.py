@@ -11,7 +11,11 @@ from onec_runtime.domain.worker.composition import WorkerComposition
 from onec_runtime.domain.worker.generation import Confirmation, WorkerGeneration, WorkerSnapshot
 
 from .artifacts import PublicationArtifacts
-from .ports import Evidence, PointsPort, PointsRejected, PreparedRoot, PublicationPort, TargetPlan
+from .diagnostics import project_failure
+from .ports import (
+    CompilationFailure, Evidence, PointsPort, PointsRejected, PointsUnavailable,
+    PreparedRoot, PublicationPort, TargetPlan,
+)
 from .reconciliation import matches_action
 
 
@@ -82,7 +86,10 @@ class Publisher:
         try:
             if snapshot is not self._catalog.snapshot():
                 raise CatalogError("stale preparation")
+            points.require_available()
             number = self._catalog.begin(attempt, snapshot.version, target.target_id)
+        except PointsUnavailable:
+            return PublicationResult("rejected", diagnostic="points_unavailable")
         except CatalogError:
             return PublicationResult("rejected", diagnostic="stale_or_busy")
         previous = snapshot.generation.root_key if snapshot.generation else ""
@@ -145,6 +152,8 @@ class Publisher:
                     state.retry_cleanup = True
                     return PublicationResult("unknown", attempt_id=attempt, diagnostic="cleanup_due")
                 state.diagnostic = reply.facts or state.action + "_rejected"
+                if isinstance(reply.facts, CompilationFailure):
+                    state.diagnostic = project_failure(state.artifacts, reply.facts)
                 if state.action == "swap_root":
                     state.action = "restore"
                 elif state.action == "points":
@@ -182,6 +191,9 @@ class Publisher:
         views = (view, *self._catalog.retained(plan.attempt_id))
         try:
             state.point_plan = state.points.prepare(views, state.policy)
+        except PointsUnavailable:
+            state.diagnostic = "points_unavailable"
+            state.action = "discard_root"
         except Exception:
             # Point planning is local; the new root still needs to be discarded.
             state.diagnostic = "points_incompatible"

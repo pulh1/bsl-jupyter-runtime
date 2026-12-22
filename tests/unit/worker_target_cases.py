@@ -104,6 +104,7 @@ class RootPeer(StagePeer):
         self.registrations = set()
         self.lose = self.raise_after = False
         self.fail_creation = None
+        self.failure_position = "1,1"
 
     @property
     def active(self):
@@ -200,6 +201,7 @@ class RootPeer(StagePeer):
                     case "=": return a == b
                     case ">": return a > b
                     case "+": return a + b
+                    case "-": return a - b
         raise AssertionError(type(node).__name__)
 
     def _access(self, receiver, node):
@@ -214,7 +216,7 @@ class RootPeer(StagePeer):
                 assert args[0] in receiver
                 if self.fail_creation == len(self.created):
                     raise PlatformFailure(
-                        f"{{ВнешняяОбработка.{args[0]}.МодульОбъекта(1,1)}}: "
+                        f"{{ВнешняяОбработка.{args[0]}.МодульОбъекта({self.failure_position})}}: "
                         "Ошибка\n[ОшибкаКомпиляцииВстроенногоЯзыка]"
                     )
                 obj = {}
@@ -240,4 +242,7 @@ class RootPeer(StagePeer):
             case "СокрЛП": return args[0].strip()
             case "СтрЗаканчиваетсяНа": return args[0].endswith(args[1])
             case "СтрНайти": return args[0].find(args[1]) + 1
+            case "СтрДлина": return len(args[0])
+            case "Сред": return args[0][args[1]-1:args[1]-1+args[2]]
+            case "Лев": return args[0][:args[1]]
             case _: raise AssertionError(node.Callee.Name)

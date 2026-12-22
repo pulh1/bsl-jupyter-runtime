@@ -278,3 +278,12 @@ def test_local_commit_ack_lost_does_not_repeat_remote_effects(monkeypatch):
     assert env.definitions.snapshot().catalog_version == version
     assert env.target.events.count("swap_root") == 1
     assert len(env.port.calls) == 1
+
+
+def test_unconfirmed_workspace_blocks_publication_before_initialization():
+    env = Environment()
+    env.workspace.quarantine()
+    result = env.service().publish_methods(methods(), target=env.target, points=env.points)
+    assert result.status == "rejected" and result.diagnostic == "points_unavailable"
+    assert result.attempt_id is None
+    assert env.target.events == [] and env.target.initializations == 0
