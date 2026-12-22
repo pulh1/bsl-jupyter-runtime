@@ -19,6 +19,13 @@ ALLOWED = {
     "language": ("language", "source"),
     "compilation": (),
     "compilation.cell": ("compilation.cell", "language", "source"),
+    "compilation.module": ("compilation.module", "language", "source"),
+    "compilation.assembly": (
+        "compilation.assembly",
+        "compilation.cell.compiled_cell",
+        "compilation.module.compiled_module",
+        "source",
+    ),
 }
 FORBIDDEN_ROOTS = {
     "onec_runtime",
@@ -81,7 +88,7 @@ def _check_dependencies(root: Path) -> None:
 
 
 def test_static_bsl_dependencies() -> None:
-    for package in ("source", "language", "compilation/cell"):
+    for package in ("source", "language", "compilation/cell", "compilation/module", "compilation/assembly"):
         assert (BSL / package / "__init__.py").is_file()
     _check_dependencies(BSL)
 
@@ -125,6 +132,14 @@ def test_static_bsl_dependencies() -> None:
             'importlib.import_module("onec_runtime.bsl.module_catalog")',
         ),
         ("compilation/cell/compiled_cell", "from tests.unit import helpers"),
+        ("compilation/module/syntax", "from onec_runtime.performance_profile import PhaseRecorder"),
+        ("compilation/module/semantics", "from ...module_catalog import CommonModuleDescriptor"),
+        ("compilation/module/emission", "from ..cell.emission import emit_method"),
+        ("compilation/assembly/layout", "from ..module.syntax import parse_module"),
+        ("compilation/assembly/layout", "from ..cell.compiler import BslCompiler"),
+        ("compilation/assembly/layout", "from ...language.lexer import tokenize"),
+        ("compilation/assembly/coordinates", "from onec_runtime.session import RuntimeSession"),
+        ("compilation/assembly/layout", "import onec_runtime.worker_epf"),
     ],
 )
 def test_reject_forbidden_imports(tmp_path: Path, module: str, statement: str) -> None:

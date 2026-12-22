@@ -8,6 +8,8 @@ from types import FunctionType, ModuleType
 
 import pytest
 
+from onec_runtime.bsl.compilation.module import syntax
+
 from onec_runtime.bsl.language import generated_semantic_parser as generated
 from onec_runtime.bsl.full_ast_worker_projection import (
     parse_full_ast_module,
@@ -17,7 +19,7 @@ from onec_runtime.bsl.language.lexer import Token, tokenize
 from onec_runtime.bsl.language.parser_target import BslParseError, PythonParserTarget, parse_raw_module
 from onec_runtime.bsl.source.artifacts import source_sha256
 from onec_runtime.bsl.source.coordinates import SourceSpan
-from onec_runtime.bsl.worker_preprocessor import select_server_effective_tokens
+from onec_runtime.bsl.compilation.module.preprocessor import select_server_effective_tokens
 from onec_runtime.bsl.worker_projection_model import (
     BareName,
     BareNameKind,
@@ -384,14 +386,10 @@ def test_facade_tokenizes_and_parses_exactly_once_and_profiles_extraction(
 
 
 def test_typed_scope_dispatch_classifies_every_generated_ast_field() -> None:
-    from onec_runtime.bsl import full_ast_worker_projection
-
-    full_ast_worker_projection._validate_node_field_schema(generated.AST_CLASSES)
+    syntax._validate_node_field_schema(generated.AST_CLASSES)
 
 
 def test_typed_scope_dispatch_rejects_new_field_on_existing_node() -> None:
-    from onec_runtime.bsl import full_ast_worker_projection
-
     changed_return = make_dataclass(
         "ReturnStatement",
         (("Value", object), ("Diagnostics", object), ("span", SourceSpan)),
@@ -402,7 +400,7 @@ def test_typed_scope_dispatch_rejects_new_field_on_existing_node() -> None:
     changed_classes["ReturnStatement"] = changed_return
 
     with pytest.raises(ValueError, match="ReturnStatement.*Diagnostics"):
-        full_ast_worker_projection._validate_node_field_schema(changed_classes)
+        syntax._validate_node_field_schema(changed_classes)
 
 
 def test_scope_extractor_walks_binary_expressions_iteratively() -> None:
@@ -428,7 +426,7 @@ def test_scope_extractor_walks_binary_expressions_iteratively() -> None:
         for (filename, _line, function_name), (_primitive, total_calls, *_rest) in (
             pstats.Stats(profile).stats.items()
         )
-        if filename.endswith("full_ast_worker_projection.py")
+        if filename == syntax.__file__
         and function_name in {"_collect_scope_facts", "_walk", "_push_children"}
     )
     assert traversal_calls == 2

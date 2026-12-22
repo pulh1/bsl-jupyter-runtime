@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from bsl_imports import imported_modules
 
 WORKSPACE = Path(__file__).parents[2]
@@ -110,6 +111,35 @@ print(json.dumps({
         "build_adapters": [],
         "lsp_source_publication": [],
     }
+
+
+@pytest.mark.parametrize("package", ["module", "assembly"])
+def test_worker_static_imports_stay_independent(package: str) -> None:
+    script = r"""
+import importlib
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path.cwd() / "src"))
+package = importlib.import_module("onec_runtime.bsl.compilation." + sys.argv[1])
+for path in Path(package.__file__).parent.glob("*.py"):
+    if path.stem != "__init__":
+        importlib.import_module(package.__name__ + "." + path.stem)
+forbidden = {
+    "onec_runtime.execution", "onec_runtime.session", "onec_runtime.worker_epf",
+    "onec_runtime.performance_profile", "onec_runtime.bsl.module_catalog",
+}
+if sys.argv[1] == "assembly":
+    forbidden.add("onec_runtime.bsl.language")
+assert not forbidden.intersection(sys.modules), forbidden.intersection(sys.modules)
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script, package],
+        cwd=WORKSPACE,
+        text=True,
+        capture_output=True,
+    )
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_import_scan_catches_constant_dynamic_imports() -> None:

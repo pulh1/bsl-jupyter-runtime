@@ -6,7 +6,7 @@ import pytest
 
 from onec_runtime.bsl.language.lexer import tokenize
 from onec_runtime.bsl.source.coordinates import SourceSpan
-from onec_runtime.bsl.worker_preprocessor import (
+from onec_runtime.bsl.compilation.module.preprocessor import (
     WorkerPreprocessorError,
     select_server_effective_tokens,
 )

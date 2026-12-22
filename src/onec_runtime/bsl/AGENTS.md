@@ -1,8 +1,9 @@
 # BSL sources, language and static compilation
 
-Static compilation ends at `BslCompiler.compile(source, source_ref)` returning a
-`CompiledCell` or a `CompilationDiagnostic`. The compiler takes no session snapshot
-and retains no compiled cells. A future session cache belongs to the session owner.
+`BslCompiler.compile(source, source_ref)` returns a `CompiledCell` or a
+`CompilationDiagnostic`. Common modules use `parse_module(source)` and
+`compile_module(syntax, available)`. Both pipelines are static. The session owner
+retains compiled results and supplies any available module names.
 
 ## Ownership and dependencies
 
@@ -16,6 +17,8 @@ Keep the module graph acyclic, including local and type-only imports.
 | `source/mapping.py` | Segments, maps, hits, projections, builder and mapped text | `source.coordinates` |
 | `language/` | Lexer, generated grammar, access syntax, parser cursor, entrypoint dispatch and module syntax | `source` |
 | `compilation/cell/` | Cell syntax, lexical ownership, emission and static results | `language`, `source` |
+| `compilation/module/` | Server preprocessing, module syntax, lexical dependencies and emission | `language`, `source` |
+| `compilation/assembly/` | Notebook method placement and projection of Worker coordinates | `compilation.cell.compiled_cell`, `compilation.module.compiled_module`, `source` |
 
 Import the owning module directly. Keep package initializers lightweight. The
 lazy exports in `bsl/__init__.py` serve external consumers. Using them inside
@@ -24,7 +27,7 @@ these layers can reintroduce a runtime dependency.
 Flat modules here still serve the previous Worker, catalog and diagnostic paths.
 They may consume the static packages. Keep dependencies in that direction.
 Do not restore deleted modules or add compatibility shims for the old pipeline.
-Session state, binding against live names, Worker placement and generations,
+Session state, binding against live names, Worker generations,
 platform diagnostics, RDBG and clients stay outside the static packages.
 Keep test helpers in `tests/` and parser generation in `src/onec_runtime_build/`
 and `tools/`.
@@ -39,6 +42,9 @@ owner for each guarantee and test the handoffs with real compiler output.
 | Parser build tools | Entrypoint pairs are valid and unique. Runtime dispatch handles unknown requested productions. |
 | Lexer and grammar | Identifier spelling and syntactic shape of accesses. |
 | Cell semantics | Lexical ownership, unique method declarations, deduplicated frame writes and call heads. |
+| Module syntax | Server-effective tokens and each value, direct call or write in original coordinates. |
+| Module semantics and emission | Lexical resolution against available modules, field names and per-method bindings. |
+| Assembly | Positions of ready methods and all contributions to a Worker span, including separators. |
 | Emission | Each placeholder names the intended root or complete call head and records its actual template offsets. |
 | Source transform builder | Each copy emits the exact input slice. |
 | Source map | Segment coverage, coordinate bounds and valid projections. Composition checks adjacent lengths. |
@@ -91,6 +97,7 @@ Run these from the repository root. Start with the affected group.
 - Coordinates and maps — `uv run python -m pytest tests/unit/test_bsl_source_coordinates.py -q`
 - Cell compiler — `uv run python -m pytest tests/unit/test_bsl_static_syntax.py tests/unit/test_bsl_static_semantics.py tests/unit/test_bsl_body_template.py tests/unit/test_bsl_worker_method_emission.py tests/unit/test_bsl_static_compiler.py -q`
 - Language and packaging — `uv run python -m pytest tests/unit/test_bsl_combined_grammar.py tests/unit/test_bsl_parser_regressions.py tests/unit/test_bsl_generated_packaging.py tests/unit/test_module_syntax.py -q`
+- Common modules and layout — `uv run python -m pytest tests/unit/test_worker_module_syntax.py tests/unit/test_worker_module_compilation.py tests/unit/test_worker_assembly.py -q`
 
 Regenerate the parser only with `uv run python tools/generate_bsl_semantic_parser.py --write`.
 Verify both generated code and `grammar/bsl-server-strict.manifest.json` with `uv run python tools/generate_bsl_semantic_parser.py --check`.

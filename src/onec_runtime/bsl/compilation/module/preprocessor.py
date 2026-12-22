@@ -1,4 +1,4 @@
-"""Select the server-effective token view without rewriting Worker source."""
+"""Select server-effective tokens without changing module source coordinates."""
 
 from __future__ import annotations
 
