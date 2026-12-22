@@ -82,6 +82,8 @@ class WorkerService:
     def load_modules(self, sources: tuple[ModuleInput | WorkerModuleUnit, ...], *,
                      target: PublicationPort, points: PointsPort,
                      policy: str = "strict") -> PublicationResult:
+        if policy not in ("strict", "reset_incompatible"):
+            return PublicationResult("rejected", diagnostic="invalid_reload_policy")
         if not isinstance(sources, tuple):
             return PublicationResult("rejected", diagnostic="invalid_module_packet")
         packet = tuple(s.source if isinstance(s, WorkerModuleUnit) else s for s in sources)

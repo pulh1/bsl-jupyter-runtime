@@ -90,3 +90,25 @@ def test_bad_module_diagnostic_uses_requested_source():
                                   "RuntimeWorkerActiveGeneration", "__Jupyter1C_Переменные"])
 def test_internal_names_are_not_module_inputs(name):
     assert worker().load_modules((TemporaryModule(name, METHOD),), **ports()).status == "rejected"
+
+
+@pytest.mark.parametrize("policy", ["release", "bogus"])
+def test_invalid_reload_policy_is_rejected_before_initialization(policy):
+    service, p = worker(), ports()
+    result = service.load_modules((TemporaryModule("М", METHOD),), policy=policy, **p)
+    assert result.status == "rejected" and result.attempt_id is None
+    assert p["target"].events == []
+
+
+def test_new_project_name_conflicts_with_active_temporary_module(tmp_path):
+    from test_bsl_module_catalog_lazy import _add_metadata
+
+    _add_metadata(tmp_path, "А")
+    service, p = worker(tmp_path), ports()
+    first = service.load_modules((TemporaryModule("Проба", METHOD),), **p)
+    assert first.status == "confirmed"
+    _add_metadata(tmp_path, "Проба")
+    result = service.load_modules((module("А", METHOD.replace("7", "Проба.F()")),), **p)
+    assert result.status == "rejected" and result.attempt_id is None
+    assert service.snapshot() is first.snapshot
+    assert p["target"].events.count("swap_root") == 1

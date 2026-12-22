@@ -76,7 +76,10 @@ def prepare_modules(
 
     available = {}
     if metadata is not None:
-        temporary = tuple(s.ref.unit_id for kind, s in packet.values() if kind == ModuleOrigin.TEMPORARY)
+        temporary = tuple(
+            item.name for key, item in selected.items()
+            if key not in packet and item.origin == ModuleOrigin.TEMPORARY
+        ) + tuple(s.ref.unit_id for kind, s in packet.values() if kind == ModuleOrigin.TEMPORARY)
         facts = metadata.resolve(tuple(candidates.values()), required, temporary)
         try:
             catalog.accept_metadata(facts)
