@@ -1,6 +1,6 @@
 # Route selection and admission
 
-Design authority: [MAIN/CAPTURE execution spec](../../../../docs/superpowers/specs/2026-09-17-main-capture-execution-design.md), sections 3–6 and 10.
+For the existing controller, follow the [MAIN/CAPTURE execution spec](../../../../docs/superpowers/specs/2026-09-17-main-capture-execution-design.md), sections 3–6 and 10. For the replacement, apply the [runtime guidance](../../AGENTS.md) when assigning the responsibilities below.
 
 `controller.py` owns one `MainOperation`, current `CaptureScope`, route handoff and admission for MAIN/CAPTURE/inspection/materialization/resume. Public `RuntimeSession.start()` composes this controller through `../post_bootstrap.py` and exposes it through `PublicExecutionFacade`. `stop_coordinator.py` owns ticket Stop observation; it never reads RDBG events.
 

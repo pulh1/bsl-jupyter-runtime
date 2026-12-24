@@ -1,6 +1,6 @@
 # Execution ownership
 
-Design authority: [MAIN/CAPTURE execution spec](../../../docs/superpowers/specs/2026-09-17-main-capture-execution-design.md), especially sections 3, 4, 6, 7 and 10.
+For maintenance of the existing execution path, follow the [MAIN/CAPTURE execution spec](../../../docs/superpowers/specs/2026-09-17-main-capture-execution-design.md), especially sections 3, 4, 6, 7 and 10. For the replacement, apply the [runtime guidance](../AGENTS.md). The controller, arbiter, tickets and pipeline below describe the existing implementation.
 
 Public `RuntimeSession.start()` transfers the verified stopped server target to `post_bootstrap.py`, which builds one `RdbgArbiter`, controller and pipeline. `public_facade.py` handles MAIN/CAPTURE cells, resume, status, namespace, heartbeat, Worker operations, bounded value routes and stopped CAPTURE inspection. `value_materialization_router.py` selects the exact stopped route for direct and dynamic transfers. Static bootstrap and component tests are not live 1C qualification.
 

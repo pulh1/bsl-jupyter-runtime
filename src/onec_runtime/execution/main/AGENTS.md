@@ -1,8 +1,6 @@
 # MAIN command lifetime
 
-Entry points: `operation.py` for command lifetime and `executor.py` for the
-ordered command protocol. The approved design is
-[`main-capture-execution-design.md`](../../../../docs/superpowers/specs/2026-09-17-main-capture-execution-design.md).
+The [MAIN/CAPTURE design](../../../../docs/superpowers/specs/2026-09-17-main-capture-execution-design.md) and the mechanics below apply to the existing path in `operation.py` and `executor.py`. For the replacement, follow the [runtime guidance](../../AGENTS.md). Keep evidence of possible dispatch, acknowledgement and the next stop distinct within one logical Continue operation.
 
 - `MainOperation` owns the lifecycle of one command, including every CAPTURE stop and continuation. Returning a notebook request does not complete the command.
 - An ambiguous Continue is `unknown`; only acknowledged Continue is `running`. Completion requires the controller's command-ID validation.
