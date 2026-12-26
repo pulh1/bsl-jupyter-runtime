@@ -25,7 +25,7 @@ class Peer:
         self.location = SourcePoint(ModuleAddress("ExtensionModule", "", uuid4(), uuid4()), 2)
 
         def register(identity):
-            return self.session._remember(DebugTarget(TargetId(identity, "test"), "Server", "Stopped"))
+            return self.session._targets.remember(DebugTarget(TargetId(identity, "test"), "Server", "Stopped"))
 
         self.frame = FrameAddress(register(self.target), 0)
         self.other_ref = register(self.other)
@@ -57,8 +57,7 @@ class Peer:
         raise TimeoutError
 
     def resume(self):
-        from onec_runtime.application.debugger.models import Exact
-        return self.session.continue_until_stop(self.frame.target, Exact(self.frame.target))
+        return self.session.continue_until_stop(self.frame.target)
 
     def value(self, *, event=False, variables=False, error=False, key=None, text=None):
         import base64

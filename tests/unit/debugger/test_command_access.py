@@ -9,6 +9,7 @@ from onec_runtime.application.debugger.models import (
     Completed, NotSent, Unknown, ValuePath,
 )
 from onec_runtime.application.execution.access import SessionBusy, AccessDenied
+from onec_runtime.application.execution.opening import FileLaunch
 from onec_runtime.domain.execution.frames import FrameBindings, FrameRef
 from onec_runtime.infrastructure.rdbg.maintenance import Maintenance
 
@@ -241,7 +242,9 @@ def test_stop_during_pending_evaluation_requests_file_exit_once(rig):
             exits.append("requested")
             return False
 
-    owner = Maintenance(rig.session, interval_s=10, process=Process())
+    launch = FileLaunch(Process)
+    launch.start()
+    owner = Maintenance(rig.session, interval_s=10, terminate=launch.terminate)
     execution = uuid4()
 
     def dispatch():
@@ -296,7 +299,9 @@ def test_stop_with_unknown_write_cannot_leave_the_assignment_running(rig):
             exits.append(True)
             return True
 
-    owner = Maintenance(rig.session, interval_s=10, process=Process())
+    launch = FileLaunch(Process)
+    launch.start()
+    owner = Maintenance(rig.session, interval_s=10, terminate=launch.terminate)
     execution = uuid4()
 
     def interrupted_write():

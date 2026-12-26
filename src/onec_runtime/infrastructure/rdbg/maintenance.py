@@ -1,16 +1,16 @@
 """Coordinate optional idle service with exclusive access to a debugger."""
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from math import isfinite
 from threading import Condition, Event, Thread
 from uuid import UUID
 
 from onec_runtime.application.debugger import models as m
+from onec_runtime.application.debugger.ports import DebuggerControlPort
 from onec_runtime.application.execution.access import (
-    AccessDenied, CommandAccess, OwnedProcess, SessionBusy, apply_observations,
-    terminate_interrupted_work,
+    AccessDenied, CommandAccess, SessionBusy, apply_observations,
 )
 from onec_runtime.domain.execution.frames import FrameBindings, StopRef
 
@@ -21,11 +21,11 @@ class Maintenance:
     """Infrastructure handoff between a timer, an admitted command and shutdown."""
 
     def __init__(self, session: RdbgSession, *, interval_s: float,
-                 process: OwnedProcess | None = None):
+                 terminate: Callable[[DebuggerControlPort], m.Termination] | None = None):
         if not isfinite(interval_s) or interval_s <= 0:
             raise ValueError("The idle interval must be positive and finite")
         self._session = session
-        self._process = process
+        self._terminate = terminate
         self.termination: m.Termination | None = None
         self._interval = interval_s
         self._guard = Condition()
@@ -61,7 +61,7 @@ class Maintenance:
                     or self._closing or self._blocked):
                 return False
             self._tick = True
-        events = (m.Gap(),)
+        events: tuple[m.Observation, ...] | None = (m.Gap(),)
         try:
             events = self._session.maintain(self._interval)
             return events is not None
@@ -114,11 +114,23 @@ class Maintenance:
                 self._guard.notify_all()
             if terminate:
                 try:
-                    self.termination = terminate_interrupted_work(state, self._session, self._process)
+                    state.invalidate()
+                    self.termination = self._terminate_owned()
                 finally:
                     with self._guard:
                         self._control = False
                         self._guard.notify_all()
+
+    def _terminate_owned(self) -> m.Termination:
+        if self._terminate is None:
+            return m.Termination((), m.Presence.UNVERIFIED)
+        return self._terminate(self._session)
+
+    def terminate(self) -> m.Termination:
+        """Allow final termination or observation under exclusive control."""
+        with self.control():
+            self.termination = self._terminate_owned()
+            return self.termination
 
     @contextmanager
     def control(self) -> Iterator[RdbgSession]:

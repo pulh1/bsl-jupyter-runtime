@@ -98,15 +98,25 @@ class Exact:
 
 
 @dataclass(frozen=True, slots=True)
-class BoundServer:
-    """Expect the server associated with this startup client."""
+class Related:
+    """Select targets of one kind in the confirmed session of a known target."""
 
-    client: TargetRef
+    source: TargetRef
+    kind: str
 
 
 @dataclass(frozen=True, slots=True)
-class LaunchClient:
-    """Await a unique candidate from the current launch."""
+class Only:
+    """Expect the only target of this kind on an isolated debugger."""
+
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
+class New:
+    """Require a unique new target relative to a pre-launch registry."""
+
+    kind: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +152,8 @@ class Skipped:
     """An unnecessary or unreached step."""
 
 
-type ExpectedTarget = Exact | BoundServer | LaunchClient
+type FirstTarget = Only | New
+type Selection = Exact | Related
 type Observation = Stopped | Discovered | Lost | Gap
 type Result[T] = NotSent | Rejected | Completed[T] | Unknown
 type Step[T] = Skipped | Result[T]
@@ -333,7 +344,6 @@ class Continuation:
     step: Result[Acknowledged]
     stop: Stop | None
     observations: tuple[Observation, ...] = ()
-    attachments: tuple[Attachment, ...] = ()
     end: End = field(kw_only=True)
 
 
@@ -348,6 +358,7 @@ class Preparation:
     points: Step[Installed]
     check: Step[Verified]
     observations: tuple[Observation, ...] = ()
+    blocked: Diagnostic | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,14 +371,13 @@ class Arrival:
 
 
 @dataclass(frozen=True, slots=True)
-class Binding:
-    """Launch binding and any associated target setup."""
+class Transition:
+    """Discovery and setup evidence on both sides of a single Continue."""
 
-    client: TargetRef
     auto: Step[Applied]
     registry: Step[Verified]
-    attachments: tuple[Attachment, ...] = ()
-    observations: tuple[Observation, ...] = ()
+    attachments: tuple[Attachment, ...]
+    continuation: Continuation
 
 
 @dataclass(frozen=True, slots=True)

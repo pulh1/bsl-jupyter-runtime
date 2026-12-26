@@ -1,336 +1,207 @@
-"""Bootstrap and control operations of the single RDBG session."""
+"""The single address table of a live debugger, including retired references."""
+from dataclasses import replace
+from uuid import UUID, uuid4
 
-from __future__ import annotations
+from onec_runtime.application.debugger import models as m
+from onec_runtime.rdbg.models import DebugTarget, StopEvent, TargetId
 
-from collections.abc import Callable
-from math import isfinite
-from uuid import UUID
-
-from onec_runtime.application.debugger.models import (
-    Accepted, Applied, Arrival, Attached, Attachment, Binding, BoundServer,
-    Cleared, Completed, Detached, Diagnostic, Disconnection, Exact, ExpectedTarget,
-    Gap, LaunchClient, Lost, NotSent, Observation, Preparation, Presence, Registered, Skipped,
-    SourcePoint, TargetRef, Termination, Unknown, Verified,
-)
-from onec_runtime.rdbg.models import DebugTarget, TargetId
-
-from . import messages as wire
-from .conversion import result
+from . import conversion, messages as wire
 
 
-_DEFAULT_OPENING_SECONDS = 150.0
-_CLEANUP_SECONDS = 10.0
+class TargetTable:
+    """Keep compatible refinements under one reference and retire conflicts."""
 
-
-class Lifecycle:
-    """Session methods sharing the event reader, address table and confirmed points."""
-
-    def _init_lifecycle(
-        self, alias: str, server: bool, opening_timeout_s: float | None,
-        instance_id: UUID | None = None,
-    ) -> None:
-        if opening_timeout_s is not None and not isfinite(opening_timeout_s):
-            raise ValueError("Opening timeout must be finite")
-        self._opening_deadline = (
-            None if opening_timeout_s is None else self._clock() + opening_timeout_s
-        )
-        self._opening_failure: Diagnostic | None = None
+    def __init__(self, alias: str, instance_id: UUID | None):
         self._alias = alias.casefold()
         self._instance_id = instance_id
-        self._server_mode = server
-        self._server_type = "Server" if server else "ServerEmulation"
-        self._baseline: set[UUID] = set()
-        self._owns_ui = False
-        self._links: dict[TargetRef, TargetId] = {}
-        self._prepared = False
-        self._pending_client: DebugTarget | None = None
-        self._candidate: TargetId | None = None
-        self._bound_client: TargetRef | None = None
-        self._bound_server: TargetId | None = None
+        self.baseline: set[UUID] = set()
+        self._targets: dict[m.TargetRef, DebugTarget] = {}
+        self.ended: set[m.TargetRef] = set()
+        self._bound: set[m.TargetRef] = set()
 
-    def _opening_expired(self) -> bool:
-        return self._opening_deadline is not None and self._clock() >= self._opening_deadline
+    def _refine_instance(self) -> bool:
+        """Apply the strongest known instance to every member of this binding."""
+        instances = {self.address(ref).infobase_instance_id for ref in self._bound}
+        instances.discard(None)
+        if len(instances) > 1:
+            return False
+        if instances:
+            self._instance_id = instances.pop()
+            for ref in self._bound:
+                self._targets[ref] = self._constrained(self.target(ref))
+        return True
 
-    def finish_opening(self) -> None:
-        """Release the launch budget when the application hands off a verified stop."""
-        self._opening_deadline = None
+    def available(self, ref: m.TargetRef) -> bool:
+        return ref in self._targets and ref not in self.ended
 
-    def _opening_call[T](self, operation: Callable[..., wire.Exchange[T]], *args) -> wire.Exchange[T]:
-        if self._opening_expired():
-            return wire.NotSent("opening_timeout")
-        if self._stopped():
-            return wire.NotSent("interrupted")
-        return operation(*args, timeout_s=self._timeout())
+    def target(self, ref: m.TargetRef) -> DebugTarget:
+        return self._targets[ref]
 
-    def prepare(self, initial_points: tuple[SourcePoint, ...]) -> Preparation:
-        """Register this UI and establish the pre-launch baseline before settings."""
-        if self._opening_deadline is None:
-            self._opening_deadline = self._clock() + _DEFAULT_OPENING_SECONDS
-        baseline = settings = auto = points = check = Skipped()
-        observations = ()
-        ui = result(self._opening_call(self._client.attach_ui), Registered())
-        self._owns_ui = isinstance(ui, (Completed, Unknown))
-        if isinstance(ui, Completed):
-            if self._server_mode:
-                snapshot = self._opening_call(self._client.targets)
-                baseline = result(snapshot, Verified())
-                if isinstance(snapshot, wire.Reply):
-                    self._baseline = {target.target_id.id for target in snapshot.value.targets}
-            if isinstance(baseline, (Skipped, Completed)):
-                settings = result(self._opening_call(self._client.init, not self._server_mode), Applied())
-        if isinstance(settings, Completed):
-            kinds = ("ManagedClient",) if self._server_mode else (self._server_type, "ManagedClient")
-            auto = result(self._opening_call(self._client.auto_attach, kinds), Applied())
-        if isinstance(auto, Completed):
-            points = self.set_breakpoints(initial_points).result
-        if isinstance(points, Completed):
-            probe = self._opening_call(self._poll)
-            check = result(probe, Verified())
-            if isinstance(probe, wire.Reply):
-                observations = self._ingest(probe.value)
-            elif isinstance(probe, wire.NoUsableReply):
-                observations = (Gap(),)
-        self._prepared = isinstance(check, Completed)
-        return Preparation(ui, baseline, settings, auto, points, check, observations)
+    def _constrained(self, item: DebugTarget) -> DebugTarget:
+        address = item.target_id
+        if self._instance_id and address.infobase_instance_id is None:
+            return replace(item, target_id=replace(address, infobase_instance_id=self._instance_id))
+        return item
 
-    def wait_for_stop(self, expected: LaunchClient) -> Arrival:
-        """Use the normal event reader for the first stop, without issuing a step."""
-        if not self._prepared or self._opening_failure:
-            return Arrival(NotSent(self._opening_failure or Diagnostic("not_prepared")))
-        waiting = self._wait(expected, NotSent(Diagnostic("no_step")))
-        if waiting.stop is None:
-            self._opening_failure = self._opening_failure or Diagnostic(waiting.end.value)
-            stop = Unknown(self._opening_failure)
-        else:
-            stop = Completed(waiting.stop)
-        return Arrival(stop, waiting.attachments, waiting.observations)
+    @staticmethod
+    def _compatible(old: DebugTarget, new: DebugTarget) -> bool:
+        return (wire.same_target(old.target_id, new.target_id)
+                and (not old.target_type or not new.target_type or old.target_type == new.target_type))
 
-    def _eligible(self, target: DebugTarget, kind: str) -> bool:
-        address = target.target_id
+    def remember(self, target: DebugTarget) -> UUID:
+        for ref, previous in self._targets.items():
+            if ref not in self.ended and self._compatible(previous, target):
+                old, new = previous.target_id, target.target_id
+                enriched = replace(
+                    old,
+                    seance_id=old.seance_id or new.seance_id,
+                    seance_no=old.seance_no if old.seance_no is not None else new.seance_no,
+                    infobase_instance_id=old.infobase_instance_id or new.infobase_instance_id,
+                    config_version=old.config_version or new.config_version,
+                )
+                self._targets[ref] = replace(target if target.target_type else previous,
+                                             target_id=enriched)
+                return ref
+        ref = uuid4()
+        self._targets[ref] = target
+        return ref
+
+    def address(self, ref: UUID) -> TargetId:
+        return self._targets[ref].target_id
+
+    def ingest(self, events: tuple[wire.Event, ...]) -> tuple[m.Observation, ...]:
+        observations: list[m.Observation] = []
+        # Delay retiring ended references until all events in this batch are addressed.
+        ended = set()
+        for event in events:
+            if isinstance(event, wire.Expression):
+                continue
+            target = event if isinstance(event, DebugTarget) else DebugTarget(event.target_id, "", "")
+            for ref, previous in self._targets.items():
+                if (ref not in self.ended and previous.target_id.id == target.target_id.id
+                        and not self._compatible(previous, target)):
+                    observations.append(m.Lost(ref))
+                    self.ended.add(ref)
+            ref = self.remember(target)
+            if isinstance(event, DebugTarget):
+                observations.append(m.Discovered(ref))
+            elif isinstance(event, StopEvent):
+                observations.append(conversion.stopped(event, ref))
+            else:
+                ended.add(ref)
+                observations.append(m.Lost(ref))
+        self.ended.update(ended)
+        # Check the complete batch before an Exact stop can be delivered.
+        if not self._refine_instance():
+            observations.extend(m.Lost(ref) for ref in self._bound if ref not in self.ended)
+            self.ended.update(self._bound)
+        return tuple(observations)
+
+    def eligible(self, item: DebugTarget, kind: str) -> bool:
+        address = item.target_id
         return (
-            target.target_type == kind
-            and address.infobase_alias.casefold() == self._alias
-            and address.id not in self._baseline
+            item.target_type == kind and address.infobase_alias.casefold() == self._alias
+            and address.id not in self.baseline
             and (self._instance_id is None or address.infobase_instance_id in (None, self._instance_id))
         )
 
-    def _related_server(self, target: DebugTarget) -> bool:
-        return (
-            self._bound_client is not None
-            and self._eligible(target, self._server_type)
-            and target.target_id.seance_id == self._candidate.seance_id
-        )
+    def first(self, item: DebugTarget) -> m.TargetRef:
+        """Bind the instance constraint even when discovery omitted its ID."""
+        ref = self.remember(self._constrained(item))
+        self._bound.add(ref)
+        self._refine_instance()
+        return ref
 
-    def _launch_candidate(self, discovered: tuple[DebugTarget, ...]) -> DebugTarget | None:
-        for item in discovered:
-            if not self._eligible(item, "ManagedClient"):
-                continue
-            if self._pending_client and not wire.same_target(self._pending_client.target_id, item.target_id):
-                self._opening_failure = Diagnostic("ambiguous_client")
-                return None
-            self._pending_client = item
-        if self._pending_client is None:
-            return None
-        if not self._server_mode:
-            return self._pending_client
-        snapshot = self._opening_call(self._client.targets)
-        if not isinstance(snapshot, wire.Reply):
-            self._opening_failure = Diagnostic("unverified_registry")
-            return None
-        current = [item for item in snapshot.value.targets if self._eligible(item, "ManagedClient")]
-        if not current:
-            # Keep the notice while the debugger's shared registry catches up.
-            return None
-        if len(current) > 1 or not wire.same_target(self._pending_client.target_id, current[0].target_id):
-            self._opening_failure = Diagnostic("ambiguous_client")
-            return None
-        if current[0].target_id.seance_id is None:
-            self._opening_failure = Diagnostic("missing_session")
-            return None
-        return current[0]
-
-    def _arrivals(
-        self, expected: ExpectedTarget, discovered: tuple[DebugTarget, ...],
-        batch: tuple[Observation, ...] = (),
-    ) -> tuple[Attachment, ...]:
-        """Only launch and bound-server discovery can consume an attachment grant."""
-        if self._opening_deadline is None or self._opening_failure or self._opening_expired():
-            return ()
-        if isinstance(expected, LaunchClient) and self._candidate is None:
-            candidate = self._launch_candidate(discovered)
-            if candidate is None:
-                return ()
-            self._candidate = candidate.target_id
-        elif (
-            isinstance(expected, BoundServer) and expected.client == self._bound_client
-            and self._bound_server is None
-        ):
-            servers = {item.target_id: item for item in discovered if self._related_server(item)}
-            if len(servers) > 1:
-                self._opening_failure = Diagnostic("ambiguous_server")
-                return ()
-            if not servers:
-                return ()
-            candidate = next(iter(servers.values()))
-            self._bound_server = candidate.target_id
-        else:
-            return ()
-        if any(isinstance(event, Lost) and wire.same_target(self._address(event.target), candidate.target_id)
-               for event in batch):
-            self._opening_failure = Diagnostic("target_ended")
-            return ()
-        return (self._attach(candidate),)
-
-    def _attach(self, target: DebugTarget) -> Attachment:
-        ref = self._remember(target)
-        first = link = points = Skipped()
-        if self._server_mode:
-            first = result(self._opening_call(self._client.clear_first_break), Cleared())
-        if isinstance(first, (Skipped, Completed)):
-            link = result(self._opening_call(self._client.attach_target, target.target_id), Attached())
-            if isinstance(link, (Completed, Unknown)):
-                self._links[ref] = target.target_id
-        if isinstance(link, Completed):
-            points = self.set_breakpoints(self._points).result
-        if not isinstance(points, Completed):
-            self._opening_failure = Diagnostic("attachment_failed")
-        return Attachment(ref, first, link, points)
-
-    def _matches(self, expected: ExpectedTarget, target: TargetId) -> bool:
-        if isinstance(expected, Exact):
-            known = self._targets.get(expected.target)
-            return known is not None and known.target_id == target
-        if isinstance(expected, LaunchClient):
-            return self._candidate is not None and wire.same_target(self._candidate, target)
-        return (expected.client == self._bound_client and self._bound_server is not None
-                and wire.same_target(self._bound_server, target))
-
-    def _can_continue(self, target: TargetRef, expected: ExpectedTarget) -> bool:
-        if self._opening_failure is not None:
-            return False
-        if isinstance(expected, BoundServer):
-            return self._opening_deadline is not None and expected.client == self._bound_client == target
-        if not isinstance(expected, Exact) or expected.target != target:
-            return False
-        if self._opening_deadline is None:
-            return True
-        return self._bound_server == self._address(target)
-
-    def bind_client(self, client: TargetRef) -> Binding:
-        """Accept the application's launch check and find already registered servers."""
-        if (
-            self._opening_failure or self._opening_deadline is None or self._candidate is None
-            or client in self._ended or self._links.get(client) != self._candidate
-        ):
-            return Binding(client, NotSent(Diagnostic("unverified_client")), Skipped())
-        self._bound_client = client
-        self._instance_id = self._candidate.infobase_instance_id or self._instance_id
-        auto = registry = Skipped()
-        attachments = ()
-        if self._server_mode:
-            kinds = (self._server_type, "ManagedClient")
-            auto = result(self._opening_call(self._client.auto_attach, kinds), Applied())
-        if isinstance(auto, (Skipped, Completed)):
-            snapshot = self._opening_call(self._client.targets)
-            registry = result(snapshot, Verified())
-            if isinstance(snapshot, wire.Reply):
-                attachments = self._arrivals(BoundServer(client), snapshot.value.targets)
-                if not attachments and self._opening_failure:
-                    registry = Unknown(self._opening_failure)
-        if not isinstance(registry, Completed):
-            self._opening_failure = Diagnostic("binding_failed")
-        return Binding(client, auto, registry, attachments)
-
-    def _controls(self, target: TargetRef) -> bool:
-        return (
-            self._server_mode and self._bound_client is not None
-            and (target == self._bound_client or (
-                self._bound_server is not None and self._links.get(target) == self._bound_server
-            ))
-        )
-
-    def _server_authority(self, item: DebugTarget) -> bool:
-        """Require positive evidence from a fresh registry before termination."""
-        address = item.target_id
-        if not self._related_server(item) or (
-            self._instance_id is not None and address.infobase_instance_id != self._instance_id
-        ):
-            return False
-        if self._bound_server is not None and address.id == self._bound_server.id:
-            if not wire.same_target(self._bound_server, address):
-                return False
-        for ref, target in self._targets.items():
-            known = target.target_id
-            if ref not in self._ended and known.id == address.id:
-                return (wire.same_target(known, address)
-                        and (known.seance_no is None or address.seance_no == known.seance_no)
-                        and (known.infobase_instance_id is None
-                             or address.infobase_instance_id == known.infobase_instance_id))
-        return True
-
-    def _presence(self, snapshot: wire.Exchange[wire.Registry]) -> Presence:
-        if not isinstance(snapshot, wire.Reply):
-            return Presence.UNVERIFIED
-        presence = Presence.ABSENT
-        for item in snapshot.value.targets:
-            if self._server_authority(item) or (
-                item.target_type == "ManagedClient" and item.target_id == self._candidate
-            ):
-                return Presence.PRESENT
-            # A partial record can match a known subject without proving its session.
-            if self._related_server(item) or any(
-                address and item.target_id.id == address.id
-                for address in (self._candidate, self._bound_server)
-            ):
-                presence = Presence.UNVERIFIED
-        return presence
-
-    def terminate_bound_session(self, target: TargetRef) -> Termination:
-        """Terminate server subjects first, then rediscover the exact client."""
-        if not self._controls(target):
-            return Termination((), Presence.UNVERIFIED)
-        requests = []
-        deadline = self._clock() + _CLEANUP_SECONDS
-        snapshot = self._client.targets(timeout_s=deadline - self._clock())
-        if not isinstance(snapshot, wire.Reply):
-            return Termination((), Presence.UNVERIFIED)
-        servers = [item for item in snapshot.value.targets if self._server_authority(item)]
-        for server in servers:
-            ref = self._remember(server)
-            response = self._client.terminate(server, snapshot.value, timeout_s=deadline - self._clock())
-            requests.append((ref, result(response, Accepted())))
-        if servers:
-            snapshot = self._client.targets(timeout_s=deadline - self._clock())
-            if not isinstance(snapshot, wire.Reply):
-                return Termination(tuple(requests), Presence.UNVERIFIED)
-        for item in snapshot.value.targets:
-            if item.target_type == "ManagedClient" and item.target_id == self._candidate:
-                response = self._client.terminate(item, snapshot.value, timeout_s=deadline - self._clock())
-                requests.append((self._bound_client, result(response, Accepted())))
-                snapshot = self._client.targets(timeout_s=deadline - self._clock())
+    def _refresh_source(self, ref: m.TargetRef, registry: tuple[DebugTarget, ...]) -> bool:
+        """Resolve the source first, regardless of its order in a registry."""
+        source = self.target(ref)
+        for item in registry:
+            if item.target_id.id == source.target_id.id:
+                if ref in self.ended or not self._compatible(source, item):
+                    return False
+                self.remember(item)
                 break
-        return Termination(tuple(requests), self._presence(snapshot))
+        return self._refine_instance()
 
-    def observe_termination(self, target: TargetRef) -> Termination:
-        """Only a fresh, valid registry can prove the whole binding absent."""
-        if not self._controls(target):
-            return Termination((), Presence.UNVERIFIED)
-        snapshot = self._client.targets(timeout_s=_CLEANUP_SECONDS)
-        return Termination((), self._presence(snapshot))
+    def related(self, selection: m.Related, registry: tuple[DebugTarget, ...] = ()) -> m.TargetRef | None:
+        """Resolve the unique live relative, allowing an announcement to precede the registry."""
+        if not self._refresh_source(selection.source, registry):
+            raise ValueError("conflicting_source")
+        address = self.address(selection.source)
+        candidates = {}
+        # Registry data may lag behind an already received targetStarted.
+        for ref, item in self._targets.items():
+            if ref not in self.ended and self.eligible(item, selection.kind):
+                if item.target_id.seance_id == address.seance_id:
+                    candidates[item.target_id.id] = item
+        for item in registry:
+            key = item.target_id.id
+            if key in candidates and not self._compatible(candidates[key], item):
+                raise ValueError("conflicting_target")
+            if not self.eligible(item, selection.kind) or item.target_id.seance_id != address.seance_id:
+                continue
+            if any(old.target_id.id == key and (ref in self.ended or not self._compatible(old, item))
+                   for ref, old in self._targets.items()):
+                raise ValueError("conflicting_target")
+            candidates[key] = item
+        if len(candidates) > 1:
+            raise ValueError("ambiguous_related")
+        if not candidates:
+            return None
+        ref = self.remember(self._constrained(next(iter(candidates.values()))))
+        self._bound.add(ref)
+        if not self._refine_instance():
+            raise ValueError("conflicting_target")
+        return ref
 
-    def disconnect(self) -> Disconnection:
-        """Release possible and confirmed links independently of target termination."""
-        targets = []
-        deadline = self._clock() + _CLEANUP_SECONDS
-        for ref, address in tuple(self._links.items()):
-            reply = self._client.attach_target(address, attach=False, timeout_s=deadline - self._clock())
-            detached = result(reply, Detached())
-            targets.append((ref, detached))
-            if isinstance(detached, Completed):
-                del self._links[ref]
-        ui = Skipped()
-        if self._owns_ui:
-            ui = result(self._client.detach_ui(timeout_s=deadline - self._clock()), Detached())
-            if isinstance(ui, Completed):
-                self._owns_ui = False
-        return Disconnection(tuple(targets), ui)
+    def _classify(self, selection: m.Selection, item: DebugTarget) -> m.Presence:
+        """Distinguish a foreign record from insufficient evidence about a known target."""
+        ref = selection.target if isinstance(selection, m.Exact) else selection.source
+        source = self.target(ref)
+        anchor, address = source.target_id, item.target_id
+        if isinstance(selection, m.Exact):
+            if address.id != anchor.id:
+                return m.Presence.ABSENT
+        else:
+            if address.id == anchor.id or address.id in self.baseline:
+                return m.Presence.ABSENT
+            if item.target_type != selection.kind or not self.eligible(item, selection.kind) or (
+                    address.seance_id and address.seance_id != anchor.seance_id):
+                for old in self._targets.values():
+                    if (old.target_id.id == address.id and old.target_type == selection.kind
+                            and self.eligible(old, selection.kind)
+                            and old.target_id.seance_id == anchor.seance_id):
+                        return m.Presence.UNVERIFIED
+                return m.Presence.ABSENT
+        instance = anchor.infobase_instance_id or self._instance_id
+        if (not anchor.seance_id or address.seance_id != anchor.seance_id
+                or instance and address.infobase_instance_id != instance):
+            return m.Presence.UNVERIFIED
+        for other in self._targets.values():
+            previous = other.target_id
+            if address.id != previous.id:
+                continue
+            if (not self._compatible(other, item)
+                    or previous.seance_no is not None and address.seance_no is None
+                    or previous.infobase_instance_id and not address.infobase_instance_id):
+                return m.Presence.UNVERIFIED
+        return m.Presence.PRESENT
+
+    def select(self, selections: tuple[m.Selection, ...], snapshot: wire.Registry) -> list[DebugTarget] | None:
+        """Return proven matches, or no decision for a contradictory or partial registry."""
+        # Either bound peer can supply the first instance ID. Resolve both
+        # before considering additional group members in arbitrary wire order.
+        sources = dict.fromkeys(s.target if isinstance(s, m.Exact) else s.source for s in selections)
+        for ref in (*sources, *(self._bound - sources.keys())):
+            if not self._refresh_source(ref, snapshot.targets):
+                return None
+        matches = []
+        for item in snapshot.targets:
+            for selection in selections:
+                status = self._classify(selection, item)
+                if status == m.Presence.UNVERIFIED:
+                    return None
+                if status == m.Presence.PRESENT:
+                    matches.append(item)
+                    break
+        return matches

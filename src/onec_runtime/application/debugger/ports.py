@@ -2,9 +2,9 @@
 from typing import Protocol
 
 from .models import (
-    Arrival, Binding, Continuation, Disconnection, EvalOptions, Evaluation,
-    ExpectedTarget, FrameAddress, Installed, LaunchClient, Locals, Outcome,
-    Preparation, SourcePoint, TargetRef, Termination, ValuePath, Write,
+    Arrival, Continuation, Disconnection, EvalOptions, Evaluation,
+    FirstTarget, FrameAddress, Installed, Locals, Outcome,
+    Preparation, Selection, SourcePoint, TargetRef, Termination, Transition, ValuePath, Write,
 )
 
 
@@ -29,24 +29,25 @@ class DebuggerPort(Protocol):
         """Replace the physical point set of the debugger interface."""
         ...
 
-    def continue_until_stop(self, target: TargetRef, expected: ExpectedTarget) -> Continuation:
-        """Resume once and distinguish acknowledgement from the next stop."""
+    def continue_until_stop(self, target: TargetRef) -> Continuation:
+        """Resume once and await the next stop of the very same target."""
         ...
 
 
 class DebuggerBootstrapPort(Protocol):
     """Access restricted to setup of the live session."""
 
-    def prepare(self, initial_points: tuple[SourcePoint, ...]) -> Preparation:
+    def prepare(self, initial_points: tuple[SourcePoint, ...], first: FirstTarget,
+                also_watch: tuple[str, ...] = ()) -> Preparation:
         """Configure and verify the debugger before launching the client."""
         ...
 
-    def wait_for_stop(self, expected: LaunchClient) -> Arrival:
+    def wait_for_stop(self) -> Arrival:
         """Await the initial client stop without a Continue."""
         ...
 
-    def bind_client(self, client: TargetRef) -> Binding:
-        """Bind the launch client that the application has verified."""
+    def continue_to_related(self, source: TargetRef, kind: str) -> Transition:
+        """Continue a verified source to one related target during opening."""
         ...
 
     def finish_opening(self) -> None:
@@ -57,12 +58,12 @@ class DebuggerBootstrapPort(Protocol):
 class DebuggerControlPort(Protocol):
     """Service access restricted to the owner of the accepted execution."""
 
-    def terminate_bound_session(self, target: TargetRef) -> Termination:
-        """Request termination of the bound server session."""
+    def terminate(self, selection: Selection) -> Termination:
+        """Request termination only for matches confirmed by a fresh registry."""
         ...
 
-    def observe_termination(self, target: TargetRef) -> Termination:
-        """Check absence without issuing another termination request."""
+    def observe_termination(self, selections: tuple[Selection, ...]) -> Termination:
+        """Check all selections at once without repeating a termination request."""
         ...
 
     def disconnect(self) -> Disconnection:

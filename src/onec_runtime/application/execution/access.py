@@ -2,24 +2,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Protocol
 
 from onec_runtime.application.debugger import models as m
-from onec_runtime.application.debugger.ports import DebuggerControlPort, DebuggerPort
+from onec_runtime.application.debugger.ports import DebuggerPort
 from onec_runtime.bsl.language.lexer import is_identifier
 from onec_runtime.domain.execution.frames import AccessDenied, FrameBindings, FrameRef, StopRef
 
 
 class SessionBusy(RuntimeError):
     """An exclusive command already owns this live session."""
-
-
-class OwnedProcess(Protocol):
-    """The launch owner's authority over one disposable File client."""
-
-    def terminate_and_confirm(self) -> bool:
-        """Request exit once and report whether the owned process actually exited."""
-        ...
 
 
 def apply_observations(state: FrameBindings, events: tuple[m.Observation, ...]) -> None:
@@ -31,17 +22,6 @@ def apply_observations(state: FrameBindings, events: tuple[m.Observation, ...]) 
             state.invalidate(event.target)
         elif isinstance(event, m.Stopped):
             state.invalidate(event.stop.target)
-
-
-def terminate_interrupted_work(state: FrameBindings, control: DebuggerControlPort,
-                               process: OwnedProcess | None) -> m.Termination:
-    """Let the admission owner settle an interruption after the command returns."""
-    target = state.target
-    state.invalidate()
-    if process is not None:
-        confirmed = process.terminate_and_confirm()
-        return m.Termination((), m.Presence.ABSENT if confirmed else m.Presence.UNVERIFIED)
-    return control.terminate_bound_session(target)
 
 
 def _inspection_expression(path: m.ValuePath) -> str | None:
@@ -162,9 +142,9 @@ class CommandAccess:
         """Resume this stop's target once and fence the previous frame."""
         if not self._available():
             return m.Continuation(m.NotSent(m.Diagnostic("access_denied")), None, end=m.End.NOT_SENT)
-        target = self._state.target
+        target, _ = self._state.selected(self.stop)
         previous = self._state.suspend(self.stop)
-        outcome = self._debugger.continue_until_stop(target, m.Exact(target))
+        outcome = self._debugger.continue_until_stop(target)
         self._observe(outcome.observations)
         if isinstance(outcome.step, (m.NotSent, m.Rejected)):
             self._state.restore_unmoved(previous)

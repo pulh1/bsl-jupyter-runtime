@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from onec_runtime.application.debugger.models import (
-    BoundServer, Completed, Detached, Discovered, End, Exact, LaunchClient,
+    Completed, Detached, Discovered, End, Exact, New, Only, Related,
     ModuleAddress, NotSent, Presence, Skipped, SourcePoint, Unknown,
 )
 from onec_runtime.infrastructure.rdbg.client import RdbgClient
@@ -58,7 +58,7 @@ def events(*starts, stop=None):
 
 
 class Debugger:
-    def __init__(self, *, server=True):
+    def __init__(self, *, instance=UUID(int=77)):
         self.now = 0
         self.calls = []
         self.bodies = defaultdict(list)
@@ -66,7 +66,7 @@ class Debugger:
         ui = UUID(int=20)
         wire = RdbgTransport("localhost", 1, ui, http_transport=httpx.MockTransport(self.respond))
         self.session = RdbgSession(
-            RdbgClient(wire, "demo", ui), server=server, instance_id=UUID(int=77),
+            RdbgClient(wire, "demo", ui), instance_id=instance,
             clock=lambda: self.now, opening_timeout_s=100,
         )
 
@@ -85,7 +85,7 @@ class Debugger:
 
     def prepare(self):
         self.responses[REGISTRY].append(registry(OLD))
-        prep = self.session.prepare((POINT,))
+        prep = self.session.prepare((POINT,), New("ManagedClient"))
         assert isinstance(prep.check, Completed)
         return prep
 
@@ -93,7 +93,7 @@ class Debugger:
         self.prepare()
         self.responses[REGISTRY].append(registry(CLIENT, OLD, SERVER))
         self.responses[POLL].append(events(OLD, SERVER, CLIENT, stop=CLIENT))
-        arrival = self.session.wait_for_stop(LaunchClient())
+        arrival = self.session.wait_for_stop()
         assert isinstance(arrival.stop, Completed)
         assert [a.target for a in arrival.attachments] == [arrival.stop.value.target]
         assert "step" not in self.calls
@@ -102,10 +102,12 @@ class Debugger:
     def bind(self):
         client = self.launch()
         self.responses[REGISTRY].append(registry(CLIENT, SERVER, identity(9, "Server", seance=99)))
-        binding = self.session.bind_client(client)
-        assert len(binding.attachments) == 1
-        assert isinstance(binding.attachments[0].points, Completed)
-        return client, binding.attachments[0].target
+        self.responses[POLL].append(events(stop=SERVER))
+        transition = self.session.continue_to_related(client, "Server")
+        assert len(transition.attachments) == 1
+        assert isinstance(transition.attachments[0].points, Completed)
+        assert transition.continuation.stop.target == transition.attachments[0].target
+        return client, transition.continuation.stop.target
 
 
 def test_preexisting_client_and_early_server_then_exact_without_automatic_link():
@@ -114,10 +116,8 @@ def test_preexisting_client_and_early_server_then_exact_without_automatic_link()
     assert d.calls[:3] == ["attachDebugUI", REGISTRY, "initSettings"]
     assert str(UUID(int=1)).encode() in d.bodies[LINK][0]
     assert str(UUID(int=3)).encode() in d.bodies[LINK][1]
-    d.responses[POLL].extend([events(stop=SERVER), events(identity(8), stop=SERVER)])
-    entry = d.session.continue_until_stop(client, BoundServer(client))
-    assert entry.stop.target == server
-    service = d.session.continue_until_stop(server, Exact(server))
+    d.responses[POLL].append(events(identity(8), stop=SERVER))
+    service = d.session.continue_until_stop(server)
     assert service.stop.target == server
     assert isinstance(service.observations[0], Discovered)
     assert d.calls.count("step") == 2
@@ -135,7 +135,7 @@ def test_invalid_or_ambiguous_client_registry_prevents_all_candidate_effects(sta
     d.prepare()
     d.responses[POLL].append(events(*started, stop=CLIENT))
     d.responses[REGISTRY].append(fresh)
-    arrival = d.session.wait_for_stop(LaunchClient())
+    arrival = d.session.wait_for_stop()
     assert isinstance(arrival.stop, Unknown)
     assert "clearBreakOnNextStatement" not in d.calls
     assert LINK not in d.calls
@@ -145,8 +145,7 @@ def test_invalid_or_ambiguous_client_registry_prevents_all_candidate_effects(sta
 def test_client_before_authentication_allows_only_own_cleanup():
     d = Debugger()
     client = d.launch()
-    assert d.session.terminate_bound_session(client).presence is Presence.UNVERIFIED
-    assert isinstance(d.session.continue_until_stop(client, BoundServer(client)).step, NotSent)
+    assert isinstance(d.session.continue_until_stop(client).step, NotSent)
     assert KILL not in d.calls and "step" not in d.calls
     assert d.session.disconnect().targets == ((client, Completed(Detached())),)
 
@@ -155,37 +154,35 @@ def test_ambiguous_servers_do_not_attach_or_continue():
     d = Debugger()
     client = d.launch()
     d.responses[REGISTRY].append(registry(CLIENT, SERVER, identity(8, "Server")))
-    binding = d.session.bind_client(client)
+    binding = d.session.continue_to_related(client, "Server")
     assert not isinstance(binding.registry, Completed)
     assert not binding.attachments
-    assert isinstance(d.session.continue_until_stop(client, BoundServer(client)).step, NotSent)
+    assert isinstance(binding.continuation.step, NotSent)
     assert d.calls.count(LINK) == 1
 
 
 def test_file_waits_for_related_emulation_and_leaves_exit_verification_to_process_owner():
-    d = Debugger(server=False)
-    assert isinstance(d.session.prepare((POINT,)).baseline, Skipped)
+    d = Debugger()
+    prep = d.session.prepare((POINT,), Only("ManagedClient"), ("ServerEmulation",))
+    assert isinstance(prep.baseline, Skipped)
     d.responses[POLL].append(events(CLIENT, stop=CLIENT))
-    client = d.session.wait_for_stop(LaunchClient()).stop.value.target
+    client = d.session.wait_for_stop().stop.value.target
     d.responses[REGISTRY].append(registry(CLIENT))
-    d.session.bind_client(client)
     d.responses[POLL].append(events(identity(8, "ServerEmulation", seance=8), FILE, stop=FILE))
-    entry = d.session.continue_until_stop(client, BoundServer(client))
-    assert entry.stop.target == entry.attachments[0].target
-    assert d.session.terminate_bound_session(client).presence is Presence.UNVERIFIED
+    entry = d.session.continue_to_related(client, "ServerEmulation")
+    assert entry.continuation.stop.target == entry.attachments[0].target
     assert KILL not in d.calls
 
 
 def test_sparse_discovery_cannot_redirect_next_stop_to_another_instance():
     d = Debugger()
     client, server = d.bind()
-    d.responses[POLL].extend([events(stop=SERVER), events(stop=SERVER)])
-    d.session.continue_until_stop(client, BoundServer(client))
-    d.session.continue_until_stop(server, Exact(server))
+    d.responses[POLL].append(events(stop=SERVER))
+    d.session.continue_until_stop(server)
     d.session.finish_opening()
     sparse = SERVER.replace(f"<infoBaseInstanceID>{UUID(int=77)}</infoBaseInstanceID>", "")
     d.responses[POLL].extend([events(sparse), events(stop=identity(3, "Server", instance=99))])
-    result = d.session.continue_until_stop(server, Exact(server))
+    result = d.session.continue_until_stop(server)
     assert result.end is End.LOST
     assert result.stop is None
 
@@ -193,7 +190,7 @@ def test_sparse_discovery_cannot_redirect_next_stop_to_another_instance():
 def test_partial_ui_registration_is_released_even_when_baseline_fails():
     d = Debugger()
     d.responses[REGISTRY].append(b"<broken/>")
-    prep = d.session.prepare((POINT,))
+    prep = d.session.prepare((POINT,), New("ManagedClient"))
     assert isinstance(prep.ui, Completed)
     assert isinstance(prep.baseline, Unknown)
     assert isinstance(prep.settings, Skipped)
@@ -206,7 +203,7 @@ def test_unconfirmed_points_after_link_preserve_link_for_cleanup():
     d.responses[REGISTRY].append(registry(CLIENT))
     d.responses[POLL].append(events(CLIENT))
     d.responses["setBreakpoints"].append(None)
-    arrival = d.session.wait_for_stop(LaunchClient())
+    arrival = d.session.wait_for_stop()
     assert isinstance(arrival.stop, Unknown)
     attachment, = arrival.attachments
     assert isinstance(attachment.link, Completed)
@@ -218,11 +215,11 @@ def test_deadline_during_empty_polls_preserves_cleanup_and_prohibits_new_step():
     d = Debugger()
     client, server = d.bind()
     d.now = 97
-    waiting = d.session.continue_until_stop(client, BoundServer(client))
+    waiting = d.session.continue_until_stop(server)
     assert waiting.end == End.OPENING_TIMEOUT
     assert isinstance(waiting.step, Completed)
-    assert isinstance(d.session.continue_until_stop(server, Exact(server)).step, NotSent)
-    assert d.calls.count("step") == 1
+    assert isinstance(d.session.continue_until_stop(server).step, NotSent)
+    assert d.calls.count("step") == 2
     assert len(d.session.disconnect().targets) == 2
 
 
@@ -231,15 +228,16 @@ def test_termination_uses_fresh_full_identity_and_observation_never_resends():
     client, server = d.bind()
     foreign = identity(8, "Server", instance=21)
     d.responses[REGISTRY].extend([
-        registry(CLIENT, SERVER, foreign), registry(CLIENT, foreign),
+        registry(CLIENT, SERVER, foreign), registry(CLIENT, foreign), registry(CLIENT, foreign),
         b"<response><item/></response>", registry(foreign),
     ])
     d.responses[KILL].extend([b"", None])
-    termination = d.session.terminate_bound_session(server)
-    assert [target for target, _ in termination.requests] == [server, client]
-    assert isinstance(termination.requests[1][1], Unknown)
+    group = d.session.terminate(Related(client, "Server"))
+    termination = d.session.terminate(Exact(client))
+    assert [target for target, _ in group.requests + termination.requests] == [server, client]
+    assert isinstance(termination.requests[0][1], Unknown)
     assert termination.presence is Presence.UNVERIFIED
-    assert d.session.observe_termination(server).presence is Presence.ABSENT
+    assert d.session.observe_termination((Related(client, "Server"), Exact(client))).presence is Presence.ABSENT
     assert d.calls.count(KILL) == 2
     assert str(UUID(int=3)).encode() in d.bodies[KILL][0]
     assert str(UUID(int=1)).encode() in d.bodies[KILL][1]
@@ -251,8 +249,8 @@ def test_partial_identity_cannot_prove_absence_or_authorize_termination():
     client, server = d.bind()
     partial = CLIENT.replace(f"<seanceId>{UUID(int=42)}</seanceId>", "")
     d.responses[REGISTRY].extend([registry(partial), registry(partial)])
-    assert d.session.terminate_bound_session(client).presence is Presence.UNVERIFIED
-    assert d.session.observe_termination(server).presence is Presence.UNVERIFIED
+    assert d.session.terminate(Exact(client)).presence is Presence.UNVERIFIED
+    assert d.session.observe_termination((Related(client, "Server"), Exact(client))).presence is Presence.UNVERIFIED
     assert KILL not in d.calls
 
 
@@ -263,7 +261,7 @@ def test_unknown_attachment_and_unknown_ui_remain_owned_for_cleanup():
     d.responses[REGISTRY].append(registry(CLIENT))
     d.responses[LINK].extend([None, b""])
     d.responses["detachDebugUI"].extend([None, b""])
-    arrival = d.session.wait_for_stop(LaunchClient())
+    arrival = d.session.wait_for_stop()
     assert isinstance(arrival.attachments[0].link, Unknown)
     first = d.session.disconnect()
     assert first.targets == ((arrival.attachments[0].target, Completed(Detached())),)
@@ -276,17 +274,16 @@ def test_opening_deadline_is_released_only_at_handoff():
     d = Debugger()
     client, server = d.bind()
     d.responses[POLL].extend([events(stop=SERVER), events(stop=SERVER), events(stop=SERVER)])
-    d.session.continue_until_stop(client, BoundServer(client))
-    d.session.continue_until_stop(server, Exact(server))
+    d.session.continue_until_stop(server)
     d.session.finish_opening()
     d.now = 200
-    assert d.session.continue_until_stop(server, Exact(server)).end is End.STOPPED
+    assert d.session.continue_until_stop(server).end is End.STOPPED
 
 
 def test_timeout_between_preparation_steps_preserves_confirmed_ui():
     d = Debugger()
     d.now = 99
-    prep = d.session.prepare((POINT,))
+    prep = d.session.prepare((POINT,), New("ManagedClient"))
     assert isinstance(prep.ui, Completed)
     assert prep.baseline.reason.kind == "opening_timeout"
     assert isinstance(prep.settings, Skipped)
@@ -306,7 +303,7 @@ def test_registry_can_lag_a_partial_target_notice():
     notice = CLIENT.replace(f"<infoBaseInstanceID>{UUID(int=77)}</infoBaseInstanceID>", "")
     d.responses[POLL].extend([events(notice), events(stop=CLIENT)])
     d.responses[REGISTRY].extend([registry(), registry(CLIENT)])
-    arrival = d.session.wait_for_stop(LaunchClient())
+    arrival = d.session.wait_for_stop()
     assert isinstance(arrival.stop, Completed)
     assert d.calls.count(LINK) == 1
 
@@ -317,7 +314,7 @@ def test_missing_server_session_details_prevent_opening():
     incomplete = CLIENT.replace(f"<seanceId>{UUID(int=42)}</seanceId>", "")
     d.responses[POLL].append(events(incomplete, stop=incomplete))
     d.responses[REGISTRY].append(registry(incomplete))
-    arrival = d.session.wait_for_stop(LaunchClient())
+    arrival = d.session.wait_for_stop()
     assert isinstance(arrival.stop, Unknown)
     assert LINK not in d.calls
 
@@ -328,7 +325,7 @@ def test_ended_arrival_is_never_attached():
     ended = f"<result><cmdID>targetEnded</cmdID>{CLIENT}</result></response>".encode()
     d.responses[POLL].append(events(CLIENT, stop=CLIENT).replace(b"</response>", ended))
     d.responses[REGISTRY].append(registry(CLIENT))
-    arrival = d.session.wait_for_stop(LaunchClient())
+    arrival = d.session.wait_for_stop()
     assert isinstance(arrival.stop, Unknown)
     assert LINK not in d.calls
     assert len(arrival.observations) == 3
@@ -336,35 +333,37 @@ def test_ended_arrival_is_never_attached():
 
 @pytest.mark.parametrize("token, interrupted", [("owned", False), ("other", False), ("owned", True)])
 def test_only_the_verified_launch_can_bind(rig, token, interrupted):
-    from onec_runtime.application.execution.opening import OpeningFailure, verify_and_bind
-    from onec_runtime.application.debugger.models import Binding, Gap
+    from onec_runtime.application.execution.opening import ServerLaunch
+    from onec_runtime.application.debugger.models import Gap
 
     d = Debugger()
     d.prepare()
     d.responses[POLL].append(events(CLIENT, stop=CLIENT))
     d.responses[REGISTRY].extend([registry(CLIENT), registry(CLIENT, SERVER)])
-    arrival = d.session.wait_for_stop(LaunchClient())
+    arrival = d.session.wait_for_stop()
+    launch = ServerLaunch(lambda token: None)
+    launch.start()
 
     def answer(peer):
         data = ElementTree.fromstring(peer.bodies["evalExpr"][0])
         key = data.findtext(".//{*}expressionResultID")
-        return rig.value(event=True, text=token, key=key)
+        return rig.value(event=True, text=launch.token if token == "owned" else token, key=key)
 
     d.responses["evalExpr"].append(b"<response/>")
     if interrupted:
         d.responses[POLL].append(None)
     d.responses[POLL].append(answer)
-    binding = verify_and_bind(d.session, d.session, arrival, "owned")
+    failure = launch.verify(d.session, arrival.stop.value)
     assert d.calls.count("evalExpr") == 1
     if token == "owned" and not interrupted:
-        assert isinstance(binding, Binding)
-        assert d.calls.count(LINK) == 2
+        assert failure is None
     else:
-        assert isinstance(binding, OpeningFailure)
+        assert failure is not None
+        assert launch.terminate(d.session).presence is Presence.UNVERIFIED
         assert d.calls.count(LINK) == 1
         assert d.calls.count("setAutoAttachSettings") == 1
         if interrupted:
-            assert Gap() in binding.observations
+            assert Gap() in failure.observations
     assert "step" not in d.calls and KILL not in d.calls
 
 
@@ -373,8 +372,8 @@ def test_incomplete_server_registry_is_not_control_authority():
     client, _ = d.bind()
     partial = SERVER.replace(f"<infoBaseInstanceID>{UUID(int=77)}</infoBaseInstanceID>", "")
     d.responses[REGISTRY].extend([registry(partial), registry(partial)])
-    assert d.session.terminate_bound_session(client).presence is Presence.UNVERIFIED
-    assert d.session.observe_termination(client).presence is Presence.UNVERIFIED
+    assert d.session.terminate(Related(client, "Server")).presence is Presence.UNVERIFIED
+    assert d.session.observe_termination((Related(client, "Server"), Exact(client))).presence is Presence.UNVERIFIED
     assert KILL not in d.calls
 
 
@@ -383,8 +382,9 @@ def test_conflicting_session_number_blocks_termination():
     client = d.launch()
     known = SERVER.replace("</targetID>", "<seanceNo>4</seanceNo></targetID>")
     d.responses[REGISTRY].append(registry(CLIENT, known))
-    d.session.bind_client(client)
+    d.responses[POLL].append(events(stop=known))
+    d.session.continue_to_related(client, "Server")
     replacement = known.replace("<seanceNo>4", "<seanceNo>5")
     d.responses[REGISTRY].append(registry(replacement))
-    assert d.session.terminate_bound_session(client).presence is Presence.UNVERIFIED
+    assert d.session.terminate(Related(client, "Server")).presence is Presence.UNVERIFIED
     assert KILL not in d.calls

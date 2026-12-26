@@ -11,6 +11,12 @@ def result[T](exchange: wire.Exchange, value: T) -> app.Result[T]:
     """Preserve dispatch evidence without exposing transport diagnostics."""
     if isinstance(exchange, wire.Reply):
         return app.Completed(value)
+    return failure(exchange)
+
+
+def failure(exchange: wire.NotSent | wire.Rejected | wire.NoUsableReply
+            ) -> app.NotSent | app.Rejected | app.Unknown:
+    """Classify an unsuccessful exchange without inventing a completion value."""
     if isinstance(exchange, wire.NotSent):
         kind = "opening_timeout" if exchange.reason == "opening_timeout" else "not_sent"
         return app.NotSent(app.Diagnostic(kind))

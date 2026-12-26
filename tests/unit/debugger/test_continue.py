@@ -2,7 +2,7 @@
 import pytest
 
 from onec_runtime.application.debugger.models import (
-    Completed, End, Exact, Gap, Lost, NotSent, Stopped, Unknown,
+    Completed, End, Gap, Lost, NotSent, Stopped, Unknown,
 )
 
 
@@ -52,6 +52,8 @@ def test_addressed_interrupt_before_and_after_step(rig):
 
 
 def test_normal_continue_cannot_wait_for_an_unrelated_target(rig):
-    result = rig.session.continue_until_stop(rig.frame.target, Exact(rig.other_ref))
-    assert isinstance(result.step, NotSent)
-    assert not rig.calls
+    rig.respond(b"", lambda: rig.stop(rig.other), rig.stop)
+    result = rig.session.continue_until_stop(rig.frame.target)
+    assert result.stop.target == rig.frame.target
+    assert result.observations[0].stop.target == rig.other_ref
+    assert rig.calls.count("step") == 1

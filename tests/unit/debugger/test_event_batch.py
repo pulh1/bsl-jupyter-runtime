@@ -52,9 +52,9 @@ def test_reused_remote_id_does_not_redirect_old_reference(rig):
     from onec_runtime.application.debugger.models import Lost, NotSent
 
     changed = DebugTarget(TargetId(rig.target, "another"), "Server", "Working")
-    batch = rig.session._ingest((changed,))
+    batch = rig.session._targets.ingest((changed,))
     assert Lost(rig.frame.target) in batch
-    assert rig.session._remember(changed) != rig.frame.target
+    assert rig.session._targets.remember(changed) != rig.frame.target
     assert isinstance(rig.session.read_locals(rig.frame).result, NotSent)
     assert not rig.calls
 
@@ -66,6 +66,6 @@ def test_sparser_notice_cannot_erase_known_identity(rig):
     known = TargetId(rig.target, "test", seance, 9, instance)
     partial = TargetId(rig.target, "test", seance)
     for address in (known, partial):
-        ref = rig.session._remember(DebugTarget(address, "Server", "Started"))
+        ref = rig.session._targets.remember(DebugTarget(address, "Server", "Started"))
         assert ref == rig.frame.target
-    assert rig.session._address(ref) == known
+    assert rig.session._targets.address(ref) == known

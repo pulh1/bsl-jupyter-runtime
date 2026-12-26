@@ -82,7 +82,7 @@ DebuggerControlPort
   disconnect() -> Disconnection
 Step[T] = Skipped | Result[T]
 Preparation = (ui: Step[Registered], baseline: Step[Verified], settings: Step[Applied], auto: Step[Applied],
-               points: Step[Installed], check: Step[Verified], observations)
+               points: Step[Installed], check: Step[Verified], observations, blocked: Diagnostic | None)
 Attachment = (target: TargetRef, first_break: Step[Cleared], link: Step[Attached], points: Step[Installed])
 Arrival = (stop: Result[Stop], attachments: tuple[Attachment, ...], observations)
 Transition = (auto: Step[Applied], registry: Step[Verified], attachments: tuple[Attachment, ...], continuation: Continuation)
@@ -90,7 +90,7 @@ Termination = (requests: tuple[(TargetRef, Result[Accepted]), ...], presence: Ab
 Disconnection = (targets: tuple[(TargetRef, Step[Detached]), ...], ui: Step[Detached], observations)
 ```
 
-`kind` обозначает вид предмета отладки. Вид первой цели берётся из `first`. `also_watch` добавляет наблюдаемые виды, само наблюдение не разрешает подключение. `Skipped` обозначает необязательный или недостигнутый шаг. `Transition` сохраняет факты настройки, проверки реестра и подключения вместе с одним итогом Continue. При сбое до отправки `step=NotSent`, после возможной отправки сохраняется фактический исход шага. Ошибка подключения или установки точек исключает готовность даже при полученной остановке.
+`kind` обозначает вид предмета отладки. Вид первой цели берётся из `first`. `also_watch` добавляет наблюдаемые виды, само наблюдение не разрешает подключение. `Skipped` обозначает необязательный или недостигнутый шаг. `Preparation.blocked` запрещает запуск, если к моменту завершения проверки истёк срок открытия. Подтверждение самой проверки сохраняется. `Transition` сохраняет факты настройки, проверки реестра и подключения вместе с одним итогом Continue. При сбое до отправки `step=NotSent`, после возможной отправки сохраняется фактический исход шага. Ошибка подключения или установки точек исключает готовность даже при полученной остановке.
 
 1. До запуска процесса приложение вызывает `prepare`. Для Server задаёт `New(ManagedClient)` и наблюдение за клиентами. Адаптер после регистрации UI фиксирует исходный реестр до применения настроек. Для File с собственным изолированным отладчиком приложение задаёт `Only(ManagedClient)` и наблюдение за клиентами и `ServerEmulation`. Исходный реестр для этого условия не требуется. Адаптер устанавливает начальные точки и проверяет регистрацию. При сбое сохраняет подтверждённые и возможные привязки для закрытия.
 2. После запуска `wait_for_stop()` ждёт первую цель без Continue. Для `New` исключить исходные цели, сверить весь пакет и свежий реестр до действий с кандидатом. При запаздывании реестра сохранить полученную остановку до подтверждения кандидата в рамках того же вызова. При противоречии, потере цели, неоднозначности или непригодном реестре остановку не выдавать. Для `Only` требуется единственная подходящая цель. Учитывать базу и известный ID экземпляра на всём пути.
