@@ -1,0 +1,257 @@
+"""Lifetime and physical address checks under actual command admission."""
+from threading import Event, Thread
+from uuid import uuid4
+
+import pytest
+
+from onec_runtime.application.debugger.models import (
+    Completed, Exact, FrameAddress, NotSent, Unknown, ValuePath,
+)
+from onec_runtime.application.execution.access import SessionBusy, AccessDenied
+from onec_runtime.domain.execution.frames import FrameBindings, FrameRef
+from onec_runtime.infrastructure.rdbg.maintenance import Maintenance
+
+
+def startup(rig):
+    state = FrameBindings()
+    ref = state.open_service(rig.frame.target, (0,), 0)
+    return state, ref, Maintenance(rig.session, interval_s=10)
+
+
+def test_close_wakes_after_exclusive_verification(rig, monkeypatch):
+    _, _, owner = startup(rig)
+    waiting = Event()
+    wait = owner._guard.wait
+
+    def mark_wait(timeout=None):
+        waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(owner._guard, "wait", mark_wait)
+    results = []
+    closer = Thread(target=lambda: results.append(owner.close()), daemon=True)
+    with owner.control():
+        closer.start()
+        assert waiting.wait(3)
+        assert not results
+    closer.join(2)
+    assert len(results) == 1
+
+
+def test_access_expires_and_late_stop_cannot_interrupt_next(rig):
+    state, _, owner = startup(rig)
+    old = uuid4()
+    with owner.command(old, state) as previous:
+        with pytest.raises(SessionBusy):
+            with owner.command(uuid4(), state):
+                pass
+        assert not owner.try_maintain()
+    with owner.command(uuid4(), state) as current:
+        assert not owner.request_stop(old)
+        assert isinstance(previous.read_locals(rig.frame).result, NotSent)
+        rig.respond(lambda: rig.value())
+        assert isinstance(current.evaluate(rig.frame, "1").result, Completed)
+    assert rig.calls == ["evalExpr"]
+
+
+def test_exact_frames_and_old_stop(rig):
+    state, original, owner = startup(rig)
+    state.start_main(17)
+    ref = state.open_capture(rig.frame.target, (0, 1, 2), 0, 2, main_id=17)
+    with owner.command(uuid4(), state) as access:
+        assert access.resolve(FrameRef(ref, 1)).level == 1
+        assert access.service_frame().level == 2
+        assert access.origin_frame().level == 0
+        with pytest.raises(AccessDenied):
+            access.resolve(FrameRef(original, 0))
+        assert isinstance(access.modify_value(access.service_frame(), ValuePath("X"), "1").result, NotSent)
+        assert isinstance(access.evaluate(FrameAddress(ref.session, 2), "1").result, NotSent)
+    assert not rig.calls
+
+
+def test_idle_event_invalidates_stop_before_first_effect(rig):
+    state, _, owner = startup(rig)
+    rig.respond(rig.stop)
+    assert owner.try_maintain()
+    assert state.current is not None
+    with pytest.raises(AccessDenied):
+        with owner.command(uuid4(), state):
+            pytest.fail("stale access granted")
+    assert state.current is None
+    assert rig.calls == ["pingDebugUIParams"]
+
+
+def test_stop_while_waiting_keeps_confirmation_and_denies_next_call(rig):
+    state, _, owner = startup(rig)
+    started, release = Event(), Event()
+    execution_id = uuid4()
+    results = []
+
+    def blocked():
+        started.set()
+        assert release.wait(5)
+        return rig.value()
+
+    def run():
+        with owner.command(execution_id, state) as access:
+            results.append(access.evaluate(rig.frame, "1").result)
+            results.append(access.evaluate(rig.frame, "2").result)
+
+    rig.respond(blocked)
+    thread = Thread(target=run)
+    thread.start()
+    try:
+        assert started.wait(5)
+        assert owner.request_stop(execution_id)
+        assert not owner.try_maintain()
+    finally:
+        release.set()
+        thread.join(5)
+    assert [type(result) for result in results] == [Completed, NotSent]
+    assert rig.calls == ["evalExpr"]
+
+
+def test_stop_before_first_exchange(rig):
+    state, _, owner = startup(rig)
+    execution_id = uuid4()
+    with owner.command(execution_id, state) as access:
+        assert owner.request_stop(execution_id)
+        assert isinstance(access.evaluate(rig.frame, "1").result, NotSent)
+    assert not rig.calls
+
+
+def test_lost_result_keeps_ordinary_access_closed(rig):
+    state, _, owner = startup(rig)
+    rig.respond(rig.loss, lambda: rig.advance(30))
+    with owner.command(uuid4(), state) as access:
+        assert isinstance(access.evaluate(rig.frame, "1").result, Unknown)
+    with pytest.raises(AccessDenied):
+        with owner.command(uuid4(), state):
+            pytest.fail("admitted with possible unfinished work")
+
+
+def test_valid_continue_closes_original_frame(rig):
+    state, ref, owner = startup(rig)
+    rig.respond(b"", rig.stop)
+    with owner.command(uuid4(), state) as access:
+        outcome = access.continue_until_stop(rig.frame.target, Exact(rig.frame.target))
+        assert outcome.stop is not None
+        assert state.current is None
+        with pytest.raises(AccessDenied):
+            access.resolve(FrameRef(ref, 0))
+    assert state.open_service(rig.frame.target, (0,), 0) != ref
+
+
+def test_idle_tick_and_command_handoff_retain_observations(rig):
+    state, _, owner = startup(rig)
+    started, release = Event(), Event()
+    attempted = Event()
+    failures = []
+
+    def packet():
+        started.set()
+        assert release.wait(5)
+        return rig.stop()
+
+    def command():
+        attempted.set()
+        try:
+            with owner.command(uuid4(), state):
+                failures.append("entered")
+        except AccessDenied:
+            failures.append("stale")
+
+    rig.respond(packet)
+    tick, contender = Thread(target=owner.try_maintain), Thread(target=command)
+    tick.start()
+    assert started.wait(5)
+    contender.start()
+    assert attempted.wait(5)
+    release.set()
+    tick.join(5)
+    contender.join(5)
+    assert failures == ["stale"]
+    assert rig.calls == ["pingDebugUIParams"]
+
+
+def test_stop_during_pending_evaluation_requests_file_exit_once(rig):
+    state = FrameBindings()
+    state.open_service(rig.frame.target, (0,), 0)
+    state.start_main(17)
+    state.open_capture(rig.frame.target, (0, 2), 0, 2, main_id=17)
+    exits = []
+
+    class Process:
+        def terminate_and_confirm(self):
+            exits.append("requested")
+            return False
+
+    owner = Maintenance(rig.session, interval_s=10, process=Process())
+    execution = uuid4()
+
+    def dispatch():
+        assert owner.request_stop(execution)
+        return b"<response/>"
+
+    rig.respond(dispatch)
+    with owner.command(execution, state) as access:
+        assert isinstance(access.evaluate(access.service_frame(), "work()").result, Unknown)
+        assert not exits
+    assert exits == ["requested"]
+    assert owner.termination.presence.value == "unverified"
+    assert not owner.request_stop(execution)
+    assert rig.calls == ["evalExpr"]
+
+
+def test_completed_result_following_stop_does_not_terminate_file(rig):
+    state, _, owner = startup(rig)
+    execution = uuid4()
+
+    def dispatch():
+        assert owner.request_stop(execution)
+        return rig.value()
+
+    rig.respond(dispatch)
+    with owner.command(execution, state) as access:
+        assert isinstance(access.evaluate(rig.frame, "1").result, Completed)
+    assert owner.termination is None
+
+
+def test_unrelated_idle_observation_does_not_disable_future_ticks(rig):
+    state, _, owner = startup(rig)
+    rig.respond(rig.stop(rig.other), b"")
+    assert owner.try_maintain()
+    assert not owner.try_maintain()
+    rig.advance(11)
+    assert owner.try_maintain()
+    with owner.command(uuid4(), state) as access:
+        assert len(access.observations) == 1
+        assert access.observations[0].stop.target == rig.other_ref
+
+
+def test_stop_with_unknown_write_cannot_leave_the_assignment_running(rig):
+    state = FrameBindings()
+    state.open_service(rig.frame.target, (0,), 0)
+    state.start_main(17)
+    state.open_capture(rig.frame.target, (0, 2), 0, 2, main_id=17)
+    exits = []
+
+    class Process:
+        def terminate_and_confirm(self):
+            exits.append(True)
+            return True
+
+    owner = Maintenance(rig.session, interval_s=10, process=Process())
+    execution = uuid4()
+
+    def interrupted_write():
+        assert owner.request_stop(execution)
+        raise TimeoutError
+
+    rig.respond(interrupted_write)
+    with owner.command(execution, state) as access:
+        outcome = access.modify_value(access.origin_frame(), ValuePath("A"), "Work()")
+        assert isinstance(outcome.result, Unknown)
+    assert exits == [True]
+    assert owner.termination.presence.value == "absent"
+    assert rig.calls == ["modifyValue"]
