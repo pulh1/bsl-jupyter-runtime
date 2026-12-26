@@ -25,8 +25,8 @@ def registration_name(logical_name: str, artifact_sha256: str) -> str:
 
 
 class RegistrationStore:
-    def __init__(self, target_id: UUID):
-        self.target_id = target_id
+    def __init__(self, placement_id: UUID):
+        self.placement_id = placement_id
         self._records: dict[str, Registration] = {}
         self._locators: dict[str, str] = {}
         self._orphans: set[str] = set()
@@ -60,7 +60,7 @@ class RegistrationStore:
         return build_worker_stage_batches(tuple(entries))
 
     def record(self, outcome: WorkerStageBatchOutcome) -> None:
-        """Admit the correlated prefix atomically, including a late confirmation."""
+        """Admit the correlated prefix atomically, including partial registrations."""
         self.require_active()
         records = tuple(
             Registration(name, row.registration_name, row.artifact_sha256, row.temp_storage_url)
@@ -100,8 +100,8 @@ class RegistrationStore:
     def compilation_failed(self, registration: str) -> None:
         self._unusable.add(registration)
 
-    def end_target(self, target_id: UUID) -> None:
-        if target_id == self.target_id:
+    def end_target(self, placement_id: UUID) -> None:
+        if placement_id == self.placement_id:
             self._ended = True
             self._records.clear()
             self._locators.clear()

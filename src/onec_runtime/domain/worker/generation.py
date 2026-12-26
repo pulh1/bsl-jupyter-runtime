@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from uuid import UUID
 
 from onec_runtime.bsl.compilation.assembly.layout import NotebookLayout, Placement
 from onec_runtime.bsl.compilation.cell.compiled_cell import MethodDecl
@@ -25,10 +24,10 @@ class Registration:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class Confirmation:
-    """Facts the catalog needs to record a confirmed switch of the active root.
+class PreparedGeneration:
+    """Facts needed to project a candidate before the active root switches.
 
-    The open attempt supplies the generation number and target identity.
+    The open attempt supplies the generation number.
     """
 
     composition: WorkerComposition
@@ -51,7 +50,6 @@ class WorkerGeneration:
     layout: NotebookLayout | None
     root_key: str
     manifest_id: str
-    target_id: UUID
     registrations: tuple[Registration, ...]
 
 

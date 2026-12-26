@@ -13,9 +13,9 @@ from onec_runtime.infrastructure.worker.epf import EpfPacker
 
 
 def test_evidence_for_multiple_batches():
-    attempt, target = uuid4(), uuid4()
-    plan = TargetPlan(attempt, target, 3, "old", "new", "manifest", 2)
-    first = Evidence("stage_batch", attempt, target, "confirmed", index=0)
+    attempt = uuid4()
+    plan = TargetPlan(attempt, 3, "old", "new", "manifest", 2)
+    first = Evidence("stage_batch", attempt, "confirmed", index=0)
     assert first.matches(plan, "stage_batch", 0)
     assert not first.matches(plan, "stage_batch", 1)
     assert not first.matches(plan, "swap_root", None)
@@ -23,7 +23,7 @@ def test_evidence_for_multiple_batches():
 
 
 def environment():
-    catalog = WorkerCatalog(uuid4())
+    catalog = WorkerCatalog()
     target = Target()
     points = Points(target)
     publisher = Publisher(catalog)
@@ -44,6 +44,7 @@ def test_order():
     assert target.events == ["stage_batch", "prepare_root", "points", "swap_root", "commit_points"]
     assert result.status == "confirmed"
     assert result.snapshot is catalog.snapshot()
+    assert points.active[0] is result.snapshot
     assert points.active[0].generation.root_key == target.active.key
     assert "private" not in repr(result)
     assert "Сообщить" not in repr(result)

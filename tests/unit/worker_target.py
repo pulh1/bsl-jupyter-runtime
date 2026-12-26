@@ -1,9 +1,8 @@
 """Stateful publication port for generation tests, independent of transport."""
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
-from uuid import uuid4
 
-from onec_runtime.application.worker.ports import Evidence, PreparedRoot, TargetPlan, PointsRejected
+from onec_runtime.application.worker.ports import Evidence, PreparedRoot, TargetPlan, PointsRejected, PointsNotSent
 from onec_runtime.domain.worker.generation import Registration
 
 
@@ -17,7 +16,7 @@ class Root:
 
 class Target:
     def __init__(self):
-        self.target_id = uuid4()
+        self.blocked = set()
         self.active = None
         self.retained = {}
         self.prepared = {}
@@ -27,7 +26,6 @@ class Target:
         self.initializations = 0
         self.lost = set()
         self.reject = set()
-        self.late = None
         self.plan_count = 0
         self.ended = False
 
@@ -39,21 +37,22 @@ class Target:
         self.keys = [(m.name, m.packed.sha256) for m in artifacts.modules]
         self.missing = [k for k in self.keys if k not in self.records]
         self.current = TargetPlan(
-            attempt_id, self.target_id, generation, previous_root,
+            attempt_id, generation, previous_root,
             "root_" + attempt_id.hex, sha256(str(self.keys).encode()).hexdigest(),
             (len(self.missing) + 9) // 10,
         )
         return self.current
 
     def _send(self, action, effect, *, index=None, operation=None):
+        if action in self.blocked:
+            return Evidence(action, operation or self.current.attempt_id, "not_sent", index=index)
         self.events.append(action)
         failed = action in self.reject
         result = Evidence(
-            action, operation or self.current.attempt_id, self.target_id,
+            action, operation or self.current.attempt_id,
             "rejected" if failed else "confirmed", None if failed else effect(), index,
         )
         if action in self.lost:
-            self.late = result
             return replace(result, outcome="unknown", facts=None)
         return result
 
@@ -110,16 +109,14 @@ class Points:
         self.active = ()
         self.installed = ()
         self.policy = None
-        self.observed = []
-
-    def observe(self, plan, action, outcome):
-        self.observed.append((action, outcome))
 
     def prepare(self, views, policy):
         self.policy = policy
         return views, self.active
 
     def _apply(self, action, views):
+        if action in self.target.blocked:
+            raise PointsNotSent()
         self.target.events.append(action)
         if action in self.target.reject:
             raise PointsRejected()

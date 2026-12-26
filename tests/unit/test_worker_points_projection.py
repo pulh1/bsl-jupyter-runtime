@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 from worker_cases import compiled_module
 from worker_cell_cases import cell
 from worker_target import Points, Target
@@ -13,7 +11,7 @@ from onec_runtime.infrastructure.worker.epf import EpfPacker
 
 
 def published(methods=(), modules=()):
-    catalog, target = WorkerCatalog(uuid4()), Target()
+    catalog, target = WorkerCatalog(), Target()
     graph = compose(methods, modules)
     before = catalog.snapshot()
     artifacts = build_artifacts(before, graph, EpfPacker(), "// 🍒\n")

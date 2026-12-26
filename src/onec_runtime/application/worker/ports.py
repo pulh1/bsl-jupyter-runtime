@@ -20,7 +20,6 @@ class TargetPlan:
     """
 
     attempt_id: UUID
-    target_id: UUID
     generation: int
     previous_root: str
     root_key: str
@@ -54,20 +53,19 @@ class Evidence:
     """Observed outcome of one action on a specific target.
 
     The ID belongs to the publication or release. Batch actions also carry
-    an index. An unknown outcome leaves the action pending for reconciliation.
+    an index. An unknown outcome blocks further dependent actions.
     """
 
     action: str
     attempt_id: UUID
-    target_id: UUID
-    outcome: Literal["confirmed", "rejected", "unknown"]
+    outcome: Literal["confirmed", "rejected", "unknown", "not_sent"]
     facts: object = None
     index: int | None = None
 
     def matches(self, plan: TargetPlan, action: str, index: int | None) -> bool:
-        """Check the attempt, target, action and batch identity independently of outcome."""
-        return (self.attempt_id, self.target_id, self.action, self.index) == (
-            plan.attempt_id, plan.target_id, action, index,
+        """Check the attempt, action and batch identity independently of outcome."""
+        return (self.attempt_id, self.action, self.index) == (
+            plan.attempt_id, action, index,
         )
 
 
@@ -77,8 +75,6 @@ class PublicationPort(Protocol):
     Report rejection only when the outcome is known. A missing reply leaves
     the effect unknown and cannot authorize another invocation.
     """
-
-    target_id: UUID
 
     def plan(self, attempt_id: UUID, generation: int, previous_root: str,
              composition: WorkerComposition, artifacts: PublicationArtifacts) -> TargetPlan:
@@ -110,6 +106,10 @@ class PointsRejected(Exception):
     """A proven conflict or refusal that left the requested installation unapplied."""
 
 
+class PointsNotSent(PointsRejected):
+    """The installation did not enter transport."""
+
+
 class PointsUnavailable(PointsRejected):
     """An earlier installation has no confirmed outcome."""
 
@@ -135,8 +135,4 @@ class PointsPort(Protocol):
 
     def restore(self, plan: object) -> None:
         """Reinstate the previous locations after a proven refusal to switch roots."""
-        ...
-
-    def observe(self, plan: object, action: str, outcome: str) -> None:
-        """Settle a pending install or restore from a late reply without resending it."""
         ...

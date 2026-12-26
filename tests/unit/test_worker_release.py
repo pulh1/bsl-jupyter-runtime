@@ -1,6 +1,3 @@
-from dataclasses import replace
-from uuid import uuid4
-
 import pytest
 
 from worker_cell_cases import cell
@@ -14,7 +11,7 @@ from onec_runtime.infrastructure.worker.epf import EpfPacker
 
 
 def generations():
-    catalog = WorkerCatalog(uuid4())
+    catalog = WorkerCatalog()
     target = Target()
     points = Points(target)
     packer = EpfPacker()
@@ -71,21 +68,18 @@ def test_release_does_not_disconnect():
     assert len(registrations) == 2 and target.sent == registrations
 
 
-def test_late_release_receipt():
+def test_release_unknown_never_retries():
     catalog, target, points, releases, publish = generations()
     publish(1)
     pin = catalog.retain()
-    current = publish(2)
+    publish(2)
     target.lost.add("release_root")
     result = releases.release(pin, target=target, points=points)
     assert result.status == "unknown"
     with pytest.raises(CatalogError):
         catalog.snapshot()
-    for wrong in (replace(target.late, target_id=uuid4()), replace(target.late, facts="other"),
-                  replace(target.late, attempt_id=uuid4())):
-        assert releases.reconcile(result.operation_id, wrong).status == "unknown"
-    assert releases.reconcile(result.operation_id, target.late).status == "confirmed"
-    assert catalog.snapshot() is current.snapshot
+    assert releases.reconcile(result.operation_id, target=target, points=points).status == "unknown"
+    assert catalog.status().releasing
     assert target.events.count("release_root") == 1
 
 
@@ -99,13 +93,12 @@ def test_release_debt_only_retries_rejected_stage():
     assert failed.status == "rejected"
     count = target.events.count("points")
     target.reject.clear()
-    assert releases.reconcile(failed.operation_id).status == "confirmed"
+    assert releases.reconcile(failed.operation_id, target=target, points=points).status == "confirmed"
     assert target.events.count("points") == count
     assert target.events.count("release_root") == 2
 
 
-def test_release_late_point_evidence():
-    from onec_runtime.application.worker.ports import Evidence
+def test_unknown_points_blocks_release():
     catalog, target, points, releases, publish = generations()
     publish(1)
     pin = catalog.retain()
@@ -113,6 +106,5 @@ def test_release_late_point_evidence():
     target.lost.add("points")
     lost = releases.release(pin, target=target, points=points)
     assert lost.status == "unknown"
-    receipt = Evidence("points", lost.operation_id, target.target_id, "confirmed")
-    assert releases.reconcile(lost.operation_id, receipt).status == "confirmed"
-    assert points.observed == [("points", "confirmed")]
+    assert releases.reconcile(lost.operation_id, target=target, points=points).status == "unknown"
+    assert target.retained and "release_root" not in target.events

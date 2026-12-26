@@ -9,7 +9,7 @@ from onec_runtime.bsl.compilation.assembly.layout import assemble_notebook
 from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.domain.worker.catalog import WorkerCatalog
 from onec_runtime.domain.worker.composition import ModuleOrigin, SelectedModule
-from onec_runtime.domain.worker.generation import Confirmation
+from onec_runtime.domain.worker.generation import PreparedGeneration
 from onec_runtime.epf_container import (
     EpfContainerError,
     build_container,
@@ -79,7 +79,7 @@ def test_same_module_text_reuses_bytes_and_binds_new_revision(monkeypatch):
     from worker_cases import compiled_module
 
     source = "Функция Сумма() Экспорт\r\nВозврат М.Ставка() + 7;\rКонецФункции"
-    catalog, packer = WorkerCatalog(uuid4()), EpfPacker()
+    catalog, packer = WorkerCatalog(), EpfPacker()
     original = catalog.snapshot()
     module = SelectedModule(compiled_module("М", source, 3), ModuleOrigin.PROJECT)
     chosen = catalog.plan_modules(original, (module,))
@@ -89,8 +89,9 @@ def test_same_module_text_reuses_bytes_and_binds_new_revision(monkeypatch):
     assert previous.name == "М"
     assert read_worker_source(previous.packed.payload) == previous.text
     attempt = uuid4()
-    catalog.begin(attempt, original.version, uuid4())
-    catalog.confirm(attempt, Confirmation(chosen, first.layout, "G1", "manifest", ()))
+    catalog.begin(attempt, original.version)
+    catalog.propose(attempt, PreparedGeneration(chosen, first.layout, "G1", "manifest", ()))
+    catalog.confirm(attempt)
     before = catalog.finish(attempt)
 
     def unexpected_pack(*args):

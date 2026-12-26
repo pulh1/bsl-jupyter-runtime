@@ -3,9 +3,8 @@ from uuid import uuid4
 import pytest
 
 from onec_runtime.domain.worker.catalog import WorkerCatalog
-from onec_runtime.domain.worker.generation import Confirmation
-from onec_runtime.infrastructure.worker.registrations import RegistrationStore
-from onec_runtime.infrastructure.worker.target import TargetAdapter
+from onec_runtime.domain.worker.generation import PreparedGeneration
+from worker_target_cases import adapter
 from worker_target_cases import RootPeer, candidate, prepare, selected, stage
 
 
@@ -14,7 +13,7 @@ def test_create_all_then_wire():
         selected("А", "Б.F()", "Б"), selected("Б", "А.F() + Б.F()", "А", temporary=True),
     )
     peer = RootPeer()
-    target = TargetAdapter(uuid4(), peer)
+    target = adapter(peer)
     prepared = prepare(target, (graph, artifacts))
     assert not peer.active
     assert target.swap_root(prepared, False).outcome == "confirmed"
@@ -28,7 +27,7 @@ def test_create_all_then_wire():
 
 def test_project_module_without_original():
     peer = RootPeer()
-    target = TargetAdapter(uuid4(), peer)
+    target = adapter(peer)
     source = selected("Расчет", "Скидки.F()", "Скидки")
     unresolved = stage(target, candidate(source))
     assert target.prepare_root(unresolved).outcome == "rejected"
@@ -40,7 +39,7 @@ def test_project_module_without_original():
 def test_original_is_not_shadowed_by_a_local_of_the_preparation_instruction():
     peer = RootPeer()
     peer.configuration["ОбъектыWorker"] = object()
-    target = TargetAdapter(uuid4(), peer)
+    target = adapter(peer)
     graph, artifacts = candidate(selected("А", "ОбъектыWorker.F()", "ОбъектыWorker"))
     prepared = prepare(target, (graph, artifacts))
     assert target.swap_root(prepared, False).outcome == "confirmed"
@@ -50,7 +49,7 @@ def test_original_is_not_shadowed_by_a_local_of_the_preparation_instruction():
 def test_temporary_name_conflict_at_target():
     peer = RootPeer()
     peer.configuration["Скидки"] = {}
-    target = TargetAdapter(uuid4(), peer)
+    target = adapter(peer)
     plan = stage(target, candidate(selected("А"), selected("Скидки", temporary=True)))
     assert target.prepare_root(plan).outcome == "rejected"
     assert peer.created == []
@@ -60,7 +59,7 @@ def test_temporary_name_conflict_at_target():
 def test_manifest_includes_origin_and_revision():
     plans = []
     for temporary, revision in ((False, 1), (False, 2), (True, 1), (True, 1)):
-        target = TargetAdapter(uuid4(), RootPeer())
+        target = adapter(RootPeer())
         plans.append(target.plan(
             uuid4(), 1, "", *candidate(selected("М", temporary=temporary, revision=revision)),
         ).manifest_id)
@@ -70,7 +69,7 @@ def test_manifest_includes_origin_and_revision():
 
 def test_initializer_once():
     peer = RootPeer()
-    target = TargetAdapter(uuid4(), peer)
+    target = adapter(peer)
     first = prepare(target, candidate(selected("А")))
     assert target.swap_root(first, False).outcome == "confirmed"
     active = peer.active
@@ -87,22 +86,23 @@ def test_initializer_once():
 def test_hold_without_execution_frame():
     peer = RootPeer()
     peer.configuration["Скидки"] = {"original": True}
-    target = TargetAdapter(uuid4(), peer)
-    catalog = WorkerCatalog(uuid4())
+    target = adapter(peer)
+    catalog = WorkerCatalog()
 
     def publish(*modules):
         graph, artifacts = candidate(*modules)
         attempt = uuid4()
         current = catalog.snapshot()
-        generation = catalog.begin(attempt, current.version, target.target_id)
+        generation = catalog.begin(attempt, current.version)
         previous = current.generation.root_key if current.generation else ""
         prepared = prepare(target, (graph, artifacts), generation, previous, attempt)
+        plan = prepared.plan
+        catalog.propose(attempt, PreparedGeneration(
+            graph, artifacts.layout, plan.root_key, plan.manifest_id, prepared.registrations,
+        ))
         swapped = target.swap_root(prepared, catalog.retains_previous(attempt))
         assert swapped.outcome == "confirmed"
-        plan = swapped.facts.plan
-        catalog.confirm(attempt, Confirmation(
-            graph, artifacts.layout, plan.root_key, plan.manifest_id, swapped.facts.registrations,
-        ))
+        catalog.confirm(attempt)
         return catalog.finish(attempt).generation
 
     a = selected("А")
@@ -128,15 +128,13 @@ def test_hold_without_execution_frame():
     operation = uuid4()
     assert target.release_root(g3, operation).outcome == "unknown"
     assert list(peer.retained) == [g2.root_key]
-    assert target.receive(peer.response.replace(str(operation), str(uuid4()))).outcome == "unknown"
-    assert target.receive(peer.response).facts == g3.root_key
     assert target.release_root(g2, uuid4()).outcome == "confirmed"
     assert not peer.retained
 
 
 def test_compilation_failure_quarantines_only_the_failed_registration():
     peer = RootPeer()
-    target = TargetAdapter(uuid4(), peer)
+    target = adapter(peer)
     modules = candidate(selected("А"), selected("Б"))
     plan = stage(target, modules)
     peer.fail_creation = 1
@@ -146,19 +144,14 @@ def test_compilation_failure_quarantines_only_the_failed_registration():
     assert target.plan(uuid4(), 3, "", *candidate(selected("А"))).batch_count == 0
 
 
-def test_registration_store_is_not_transferable_between_targets():
-    with pytest.raises(ValueError, match="target"):
-        TargetAdapter(uuid4(), RootPeer(), RegistrationStore(uuid4()))
-
-
 def test_release_does_not_disconnect():
     from onec_runtime.application.worker.publication import Publisher
     from onec_runtime.application.worker.release import Releaser
     from worker_target import Points, Target
 
     peer = RootPeer()
-    target = TargetAdapter(uuid4(), peer)
-    catalog = WorkerCatalog(uuid4())
+    target = adapter(peer)
+    catalog = WorkerCatalog()
     publisher = Publisher(catalog)
     points = Points(Target())
 
@@ -182,7 +175,7 @@ def test_release_does_not_disconnect():
 
 def test_rejected_switch_preserves_older_reference_with_the_same_key():
     peer = RootPeer()
-    target = TargetAdapter(uuid4(), peer)
+    target = adapter(peer)
     first = prepare(target, candidate(selected("А")))
     assert target.swap_root(first, False).outcome == "confirmed"
     active = peer.active

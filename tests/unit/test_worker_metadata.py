@@ -1,6 +1,4 @@
 from dataclasses import replace
-from uuid import uuid4
-
 import pytest
 
 from onec_runtime.application.worker.inputs import PreparationError, RevisionSource
@@ -62,7 +60,7 @@ def test_metadata_compatibility(tmp_path):
     project = adapter(tmp_path)
     current = project.resolve((), ("А",), ())
     expanded = project.resolve((), ("Б",), ())
-    catalog = WorkerCatalog(uuid4())
+    catalog = WorkerCatalog()
     catalog.accept_metadata(current)
     catalog.accept_metadata(expanded)
     catalog.accept_metadata(expanded)

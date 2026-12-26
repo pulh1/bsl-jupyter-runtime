@@ -12,7 +12,7 @@ def matches_action(
     """
     if not result.matches(plan, action, index):
         return False
-    if result.outcome == "rejected":
+    if result.outcome in ("rejected", "not_sent"):
         return True
     if result.outcome != "confirmed":
         return False

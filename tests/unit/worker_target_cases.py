@@ -25,7 +25,7 @@ def candidate(*modules, methods=()):
     from onec_runtime.infrastructure.worker.notebook import notebook_header
 
     graph = compose(methods, modules)
-    snapshot = WorkerCatalog(uuid4()).snapshot()
+    snapshot = WorkerCatalog().snapshot()
     return graph, build_artifacts(snapshot, graph, EpfPacker(), notebook_header())
 
 
@@ -35,6 +35,7 @@ class StagePeer:
     def __init__(self):
         self.session = "one"
         self.sent = []
+        self.transfers = []
         self.fail_at = None
         self.response = None
 
@@ -48,6 +49,7 @@ class StagePeer:
         data = re.findall(r'Base64Значение\("([^"]+)"\)', source)
         artifacts = [sha256(b64decode(item, validate=True)).hexdigest() for item in data]
         self.sent.append(artifacts)
+        self.transfers.extend(zip(names, artifacts, strict=True))
         connected = []
         failure = False
         for i, (name, sha) in enumerate(zip(names, artifacts, strict=True)):
@@ -246,3 +248,50 @@ class RootPeer(StagePeer):
             case "Сред": return args[0][args[1]-1:args[1]-1+args[2]]
             case "Лев": return args[0][:args[1]]
             case _: raise AssertionError(node.Callee.Name)
+
+
+def instruction(expression):
+    prefix = "RuntimeKernelServer.ВыполнитьКодВКонтекстеMain(e1cRuntimeКонтекст, "
+    assert expression.startswith(prefix) and expression.endswith(")")
+    source = "\n".join(
+        part[1:-1].replace('""', '"')
+        for part in expression[len(prefix):-1].split(" + Символы.ПС + ")
+    )
+    suffix = "\nРезультатИнструкции = Результат;"
+    assert source.endswith(suffix)
+    return source.removesuffix(suffix)
+
+
+class Debugger:
+    def __init__(self, peer):
+        from onec_runtime.application.debugger.models import FrameAddress
+
+        self.peer = peer
+        self.frame = FrameAddress(uuid4(), 3)
+        self.calls = []
+        self.denied = False
+
+    def evaluate(self, frame, expression, options):
+        from onec_runtime.application.debugger.models import (
+            Completed, Diagnostic, NotSent, Outcome, Scalar, Unknown, Value,
+        )
+
+        assert frame == self.frame
+        if self.denied:
+            return Outcome(NotSent(Diagnostic("stopped")))
+        self.calls.append(frame)
+        try:
+            reply = self.peer(instruction(expression))
+        except TimeoutError:
+            reply = None
+        if reply is None:
+            return Outcome(Unknown(Diagnostic("missing")))
+        return Outcome(Completed(Scalar(Value("Строка", value_string=reply))))
+
+
+def adapter(peer, store=None):
+    from onec_runtime.infrastructure.worker.registrations import RegistrationStore
+    from onec_runtime.infrastructure.worker.target import TargetAdapter
+
+    debugger = Debugger(peer)
+    return TargetAdapter(store or RegistrationStore(uuid4()), debugger, debugger.frame)

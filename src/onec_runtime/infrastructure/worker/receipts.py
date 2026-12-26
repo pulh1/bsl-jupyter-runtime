@@ -12,7 +12,6 @@ from onec_runtime.domain.worker.generation import Registration, WorkerGeneration
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Manifest:
-    target_id: UUID
     generation: int
     manifest_id: str
     root_key: str
@@ -27,6 +26,7 @@ class Release:
 
 
 def prefix(
+    placement_id: UUID,
     action: str,
     root: Manifest | TargetPlan | WorkerGeneration,
     operation_id: UUID,
@@ -36,12 +36,12 @@ def prefix(
     number = root.number if isinstance(root, WorkerGeneration) else root.generation
     dispatch = f"{dispatch_id}|" if dispatch_id else ""
     return (
-        f"onec-worker-root-v2|{action}|{root.target_id}|{operation_id}|{number}|"
+        f"onec-worker-root-v2|{action}|{placement_id}|{operation_id}|{number}|"
         f"{root.manifest_id}|{previous_root}|{root.root_key}|{dispatch}"
     )
 
 
-def decode(action: str, expected: PreparedRoot | Release, raw: object,
+def decode(placement_id: UUID, action: str, expected: PreparedRoot | Release, raw: object,
            *, dispatch_id: UUID | None = None) -> Evidence:
     if isinstance(expected, Release):
         root = expected.root
@@ -52,8 +52,8 @@ def decode(action: str, expected: PreparedRoot | Release, raw: object,
         operation_id, previous = root.attempt_id, root.previous_root
         confirmation = expected
 
-    head = prefix(action, root, operation_id, previous, dispatch_id)
-    identity = (action, operation_id, root.target_id)
+    head = prefix(placement_id, action, root, operation_id, previous, dispatch_id)
+    identity = (action, operation_id)
     if type(raw) is str and len(raw) <= len(head) + 128:
         if raw == head + "confirmed":
             return Evidence(*identity, "confirmed", confirmation)

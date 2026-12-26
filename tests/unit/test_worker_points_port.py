@@ -1,22 +1,20 @@
 from uuid import UUID, uuid4
 
 import pytest
+from test_worker_service import worker
 from worker_cell_cases import cell
 from worker_target import Target
 from worker_target_cases import RootPeer
 
 from onec_runtime.application.worker.artifacts import build_artifacts
-from onec_runtime.application.worker.inputs import RevisionSource, TemporaryModule
-from onec_runtime.application.worker.ports import Evidence, PointsRejected
+from onec_runtime.application.worker.inputs import TemporaryModule
+from onec_runtime.application.worker.ports import PointsRejected
 from onec_runtime.application.worker.publication import Publisher
-from onec_runtime.application.worker.service import WorkerService
 from onec_runtime.breakpoint_workspace import BreakpointWorkspaceController, WorkspaceSnapshot
 from onec_runtime.domain.worker.catalog import WorkerCatalog
 from onec_runtime.domain.worker.composition import compose
 from onec_runtime.execution.worker_points import WorkerPoints
 from onec_runtime.infrastructure.worker.epf import EpfPacker
-from onec_runtime.infrastructure.worker.notebook import notebook_header
-from onec_runtime.infrastructure.worker.target import TargetAdapter
 from onec_runtime.rdbg.models import ModuleLocation
 from onec_runtime.worker_breakpoints import WorkerBreakpointCoordinator
 
@@ -34,10 +32,10 @@ class Installation:
 
 class Environment:
     def __init__(self, *, shielded=False):
-        self.catalog = WorkerCatalog(uuid4())
+        self.catalog = WorkerCatalog()
         self.publisher = Publisher(self.catalog)
         self.target, self.packer = Target(), EpfPacker()
-        self.definitions = WorkerBreakpointCoordinator(session_id=self.catalog.session_id)
+        self.definitions = WorkerBreakpointCoordinator(session_id=uuid4())
         self.port = Installation()
         locations = tuple(
             ModuleLocation("ExtensionModule", "", UUID(int=1), UUID(int=2), n)
@@ -56,9 +54,8 @@ class Environment:
         return proposal.result_id
 
     def service(self):
-        return WorkerService(
-            self.catalog.session_id, None, RevisionSource(), self.packer, notebook_header()
-        )
+        self.peer = RootPeer()
+        return worker(peer=self.peer, points=self.points)
 
     def publish(self, methods, policy="strict"):
         before = self.catalog.snapshot()
@@ -130,9 +127,9 @@ def test_shared_slot():
     first, _ = methods()
     original = env.publish((first,)).snapshot
     shifted, = cell("// extra\n" + first.source.text, "A", 2)
-    shifted_view = env.catalog.rebind(
-        original.version, env.catalog.plan_methods(original, (shifted,))
-    )
+    key = uuid4()
+    env.catalog.begin_rebind(key, original.version, env.catalog.plan_methods(original, (shifted,)))
+    shifted_view = env.catalog.rebind(key)
     before = env.add(first)
     proposal = env.definitions.prepare_add(shifted.source.ref, "Worker", 3, enabled=True, column=None)
     env.definitions.commit(proposal)
@@ -165,96 +162,85 @@ def test_stale_points_rejected_before_effect(owner):
     assert not env.port.calls
 
 
-@pytest.mark.parametrize("outcome", ["confirmed", "rejected"])
-def test_late_install_receipt_never_replays(outcome):
+def test_unknown_installation_never_replays():
     env = Environment()
     service = env.service()
     first, _ = methods()
     point = env.add(first)
     env.port.lose = True
-    result = service.publish_methods((first,), target=env.target, points=env.points)
+    result = service.publish_methods((first,))
     assert result.status == "unknown"
     assert env.definitions.status(point).installed_binding_count == 0
     assert env.points.last_reload_report is None
-    foreign = Evidence("points", uuid4(), env.target.target_id, outcome)
-    assert service.reconcile(result.attempt_id, foreign).status == "unknown"
-    late = Evidence("points", result.attempt_id, env.target.target_id, outcome)
-    assert service.reconcile(result.attempt_id, late).status == outcome
+    assert service.reconcile(result.attempt_id).status == "unknown"
     assert len(env.port.calls) == 1
-    assert env.definitions.status(point).installed_binding_count == int(outcome == "confirmed")
+    assert env.definitions.status(point).installed_binding_count == 0
 
 
-def test_late_release_keeps_active_and_forgets_only_discarded_slots():
+def test_uncertain_release_preserves_both_views():
     env = Environment()
     service = env.service()
-    ports = dict(target=env.target, points=env.points)
     first, second = methods()
     stable = env.add(second)
-    old = service.publish_methods((first, second), **ports).snapshot
+    old = service.publish_methods((first, second)).snapshot
     pin = service.retain()
     changed = cell("Процедура F()\nX=2;\nX=3;\nКонецПроцедуры", "A", 2)
-    current = service.publish_methods(changed, **ports).snapshot
+    current = service.publish_methods(changed).snapshot
     assert env.definitions.status(stable).installed_binding_count == 2
     env.port.lose = True
-    result = service.release(pin, **ports)
+    result = service.release(pin)
     assert result.status == "unknown"
-    assert old.generation.root_key in env.target.retained
-    reply = Evidence("points", result.operation_id, env.target.target_id, "confirmed")
-    assert service.reconcile(result.operation_id, reply).status == "confirmed"
+    assert old.generation.root_key in env.peer.retained
+    assert service.reconcile(result.operation_id).status == "unknown"
     assert len(env.port.calls) == 3
-    slot, = env.workspace.confirmed_snapshot.worker_slots
-    assert slot.url == current.generation.registrations[0].temp_storage_url
-    assert env.definitions.status(stable).installed_binding_count == 1
-    assert not env.target.retained
+    assert env.definitions.status(stable).installed_binding_count == 2
+    assert old.generation.root_key in env.peer.retained
+    assert current.generation.root_key == env.peer.active["RootKey"]
 
 
 def test_service_reset_drops_incompatible_module_point_only_on_confirmation():
     env = Environment()
     service = env.service()
-    peer = RootPeer()
-    ports = dict(target=TargetAdapter(uuid4(), peer), points=env.points)
+    peer = env.peer
     unit = TemporaryModule("М", "Функция F() Экспорт\nВозврат 7;\nКонецФункции")
-    original = service.load_modules((unit,), **ports).snapshot
+    original = service.load_modules((unit,)).snapshot
     ref = original.modules[0].compiled.source.ref
     definition = env.definitions.prepare_add(ref, "М", 2, enabled=True, column=None)
     env.definitions.commit(definition)
-    service.publish_methods(methods(), **ports)
+    service.publish_methods(methods())
     pin = service.retain()
     assert env.definitions.status(definition.result_id).installed_binding_count == 1
     old_slot, = env.workspace.confirmed_snapshot.worker_slots
     assert old_slot.url == original.generation.registrations[0].temp_storage_url
     assert old_slot.line == 2
-    assert service.load_modules((unit,), **ports).status == "rejected"
+    assert service.load_modules((unit,)).status == "rejected"
     assert service.snapshot() is pin.snapshot
-    updated = service.load_modules((unit,), **ports, policy="reset_incompatible")
+    updated = service.load_modules((unit,), policy="reset_incompatible")
     assert updated.status == "confirmed"
     assert env.points.last_reload_report.committed_removals == (definition.result_id,)
     assert not env.workspace.confirmed_snapshot.worker_slots
     assert pin.snapshot.generation.root_key in peer.retained
-    assert service.release(pin, **ports).status == "confirmed"
+    assert service.release(pin).status == "confirmed"
     assert not peer.retained
 
 
-def test_observed_restore_does_not_send_a_second_restore():
+@pytest.mark.parametrize("retain", [True, False])
+def test_map_change_detects_conflict_before_next_method(retain):
     env = Environment()
     service = env.service()
-    ports = dict(target=env.target, points=env.points)
-    first, _ = methods()
+    first, other = methods()
     point = env.add(first)
-    env.target.reject.add("swap_root")
-    env.port.lose = True
-    pending = service.publish_methods((first,), **ports)
-    late = Evidence("points", pending.attempt_id, env.target.target_id, "confirmed")
-    assert service.reconcile(pending.attempt_id, late).status == "unknown"
-    assert service.reconcile(pending.attempt_id, late).status == "unknown"
-    restored = Evidence("restore", pending.attempt_id, env.target.target_id, "confirmed")
-    assert service.reconcile(pending.attempt_id, restored).status == "rejected"
-    assert env.target.events.count("swap_root") == 1
-    assert env.definitions.status(point).installed_binding_count == 0
-    assert len(env.port.calls) == 2
-    assert env.port.calls[-1] == env.initial.effective_locations
-    assert env.workspace.confirmed_snapshot.effective_locations == env.initial.effective_locations
-    env.workspace.require_confirmed()
+    original = service.publish_methods((first,)).snapshot
+    if retain:
+        service.retain()
+    shifted = cell("// extra\n" + first.source.text, "A", 2)
+    result = service.publish_methods(shifted)
+    assert result.status == "rejected" and result.diagnostic == "points_incompatible"
+    assert service.snapshot() is original
+    assert env.definitions.status(point).installed_binding_count == 1
+    assert len(env.port.calls) == 1
+    assert service.publish_methods((other,)).status == "confirmed"
+    assert len(env.peer.roots) == 2
 
 
 def test_local_commit_ack_lost_does_not_repeat_remote_effects(monkeypatch):
@@ -270,20 +256,20 @@ def test_local_commit_ack_lost_does_not_repeat_remote_effects(monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(WorkerBreakpointCoordinator, "commit_points", commit_and_lose_ack)
-        result = service.publish_methods((first,), target=env.target, points=env.points)
+        result = service.publish_methods((first,))
     assert result.status == "points_pending"
     version = env.definitions.snapshot().catalog_version
-    assert service.status().confirmed_root == env.target.active.key
+    assert service.status().confirmed_root == env.peer.active["RootKey"]
     assert service.reconcile(result.attempt_id).status == "confirmed"
     assert env.definitions.snapshot().catalog_version == version
-    assert env.target.events.count("swap_root") == 1
+    assert len(env.peer.roots) == 1
     assert len(env.port.calls) == 1
 
 
 def test_unconfirmed_workspace_blocks_publication_before_initialization():
     env = Environment()
     env.workspace.quarantine()
-    result = env.service().publish_methods(methods(), target=env.target, points=env.points)
+    result = env.service().publish_methods(methods())
     assert result.status == "rejected" and result.diagnostic == "points_unavailable"
     assert result.attempt_id is None
-    assert env.target.events == [] and env.target.initializations == 0
+    assert not env.peer.sent and not env.peer.created

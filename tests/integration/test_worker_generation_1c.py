@@ -2,9 +2,9 @@
 
 For an authorized run set ONEC_RUN_WORKER_UNIVERSE_INTEGRATION=1 and supply
 the harness as a pytest plugin with `-p <provider>`. Its function-scoped
-`worker_generation_invoke` fixture yields `invoke(instruction: str) -> str`.
-Each call executes one BSL instruction block, returns its raw Результат, and
-leaves no running Worker frame. Calls share one fresh e1cRuntimeКонтекст.
+worker_generation_access fixture yields a resolved WorkerAccess with a real
+debugger port and points, bound to a fresh stopped service context for this test.
+It must supply a command with no running Worker frame and no active breakpoints.
 
 The provider owns the existing Worker universe platform preflight, fresh
 temporary infobase, product extension, JupyterBslTestFixture and teardown.
@@ -16,20 +16,20 @@ provider or no opt-in means a skip. No client session is opened by these tests.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from onec_runtime.application.worker.inputs import RevisionSource, TemporaryModule
-from onec_runtime.application.worker.service import WorkerService
+from onec_runtime.application.debugger.models import Completed, EvalOptions, Scalar
+from onec_runtime.infrastructure.worker.binding import WorkerAccess, WorkerBinding
 from onec_runtime.bsl.module_catalog import SessionCommonModuleCatalog
 from onec_runtime.infrastructure.worker.epf import EpfPacker
 from onec_runtime.infrastructure.worker.literals import bsl_string_literal as literal
 from onec_runtime.infrastructure.worker.metadata import ProjectMetadata
 from onec_runtime.infrastructure.worker.notebook import notebook_header
-from onec_runtime.infrastructure.worker.target import TargetAdapter
+from onec_runtime.infrastructure.worker.stage import service_expression
 from onec_runtime.worker_models import WorkerModuleUnit
 
 _FLAG = "ONEC_RUN_WORKER_UNIVERSE_INTEGRATION"
@@ -44,71 +44,62 @@ pytestmark = [
 
 
 @pytest.fixture
-def invoke(request: pytest.FixtureRequest) -> Callable[[str], str]:
+def access(request: pytest.FixtureRequest) -> WorkerAccess:
     try:
-        return request.getfixturevalue("worker_generation_invoke")
+        return request.getfixturevalue("worker_generation_access")
     except pytest.FixtureLookupError as error:
-        if error.argname != "worker_generation_invoke":
+        if error.argname != "worker_generation_access":
             raise
-        pytest.skip("requires a disposable 1C provider fixture worker_generation_invoke")
-
-
-class _NoBreakpoints:
-    def require_available(self):
-        pass
-
-    def observe(self, plan, action, outcome):
-        pass
-
-    def prepare(self, views, policy):
-        return ()
-
-    def install(self, plan):
-        pass
-
-    def restore(self, plan):
-        pass
-
-    def commit(self, plan):
-        pass
+        pytest.skip("requires a disposable 1C provider fixture worker_generation_access")
 
 
 class _LiveWorker:
-    def __init__(self, invoke: Callable[[str], str], project: Path | None = None):
-        self.invoke = invoke
+    """Count actual evaluation calls without replacing the live debugger or its traffic."""
+
+    def __init__(self, access: WorkerAccess, project: Path | None = None):
+        self._access = access
+        self.frame = access.frame
+        self.points = access.points
+        self.debugger = self
         self.mutations = 0
-        self.target = TargetAdapter(uuid4(), self._send)
-        self.points = _NoBreakpoints()
         revisions = RevisionSource()
         self.metadata = None
         if project:
             catalog = SessionCommonModuleCatalog(project, profile="server")
             self.metadata = ProjectMetadata(catalog, revisions)
-        self.service = WorkerService(
-            uuid4(), self.metadata, revisions, EpfPacker(), notebook_header(),
+        binding = WorkerBinding(
+            self, uuid4(), metadata=self.metadata, revisions=revisions, packer=EpfPacker(),
+            header=notebook_header(),
         )
+        self.service = binding.for_command(access)
 
-    def _send(self, instruction: str) -> str:
+    def resolve(self, access):
+        assert access is self._access
+        self.require_valid()
+        return self
+
+    def require_valid(self):
+        self._access.require_valid()
+
+    def evaluate(self, frame, expression, options):
         self.mutations += 1
-        return self.invoke(instruction)
+        return self._access.debugger.evaluate(frame, expression, options)
 
     def probe(self, instruction: str) -> str:
-        try:
-            reply = self.invoke(instruction)
-        except Exception:
-            pytest.fail("1C observation failed", pytrace=False)
-        if not isinstance(reply, str):
-            pytest.fail("1C observation returned no text", pytrace=False)
-        return reply
+        self.require_valid()
+        reply = self._access.debugger.evaluate(self.frame, service_expression(instruction), EvalOptions())
+        match reply.result:
+            case Completed(Scalar(value)):
+                return value.value_string or value.presentation
+            case _:
+                pytest.fail("1C observation returned no text", pytrace=False)
 
     def expect(self, instruction: str, expected: str) -> None:
         if self.probe(instruction) != expected:
             pytest.fail("unexpected Worker observation", pytrace=False)
 
     def load(self, *sources):
-        return self.service.load_modules(
-            sources, target=self.target, points=self.points, policy="strict",
-        )
+        return self.service.load_modules(sources)
 
     def publish(self, *sources):
         outcome = self.load(*sources)
@@ -116,7 +107,7 @@ class _LiveWorker:
         return outcome.snapshot.generation
 
     def release(self, pin):
-        outcome = self.service.release(pin, target=self.target, points=self.points)
+        outcome = self.service.release(pin)
         assert outcome.status == "confirmed"
 
 
@@ -143,8 +134,8 @@ def _observe(worker: _LiveWorker, root: str, suffix: str, expected: str) -> str:
     return identity
 
 
-def test_retained_worker_roots_without_running_frame_live(invoke) -> None:
-    worker = _LiveWorker(invoke)
+def test_retained_worker_roots_without_running_frame_live(access) -> None:
+    worker = _LiveWorker(access)
     a, b = _stateful("A"), _stateful("B")
     g1 = worker.publish(a)
     first = _observe(worker, _ACTIVE, "1", "A1")
@@ -183,8 +174,8 @@ def _marker(value: str) -> str:
     return f'Функция F() Экспорт\nВозврат "{value}";\nКонецФункции'
 
 
-def test_internal_function_and_common_module_name_live(invoke) -> None:
-    worker = _LiveWorker(invoke)
+def test_internal_function_and_common_module_name_live(access) -> None:
+    worker = _LiveWorker(access)
     worker.publish(
         TemporaryModule("М", _marker("module")),
         TemporaryModule("Другой", _marker("object")),
@@ -202,7 +193,7 @@ def test_internal_function_and_common_module_name_live(invoke) -> None:
     )
 
 
-def test_new_project_and_temporary_modules_live(invoke, tmp_path: Path) -> None:
+def test_new_project_and_temporary_modules_live(access, tmp_path: Path) -> None:
     modules = tmp_path / "CommonModules"
     module = modules / "NewProjectModule" / "Ext" / "Module.bsl"
     module.parent.mkdir(parents=True)
@@ -219,7 +210,7 @@ def test_new_project_and_temporary_modules_live(invoke, tmp_path: Path) -> None:
         'Функция F() Экспорт\nВозврат AProbe.F() + "|project";\nКонецФункции',
         encoding="utf-8-sig",
     )
-    worker = _LiveWorker(invoke, tmp_path)
+    worker = _LiveWorker(access, tmp_path)
     prerequisite = worker.probe(
         'Результат = ?(Метаданные.ОбщиеМодули.Найти("NewProjectModule") = Неопределено '
         f'И Метаданные.ОбщиеМодули.Найти("{_EXISTING}") <> Неопределено, "ready", "wrong");'

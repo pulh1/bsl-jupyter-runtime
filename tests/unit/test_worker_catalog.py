@@ -7,26 +7,27 @@ from worker_cell_cases import cell
 from onec_runtime.bsl.compilation.assembly.layout import assemble_notebook
 from onec_runtime.domain.worker.catalog import CatalogError, WorkerCatalog
 from onec_runtime.domain.worker.composition import compose
-from onec_runtime.domain.worker.generation import Confirmation
+from onec_runtime.domain.worker.generation import PreparedGeneration
 
 TEXT = "Процедура F()\nСообщить(1);\nКонецПроцедуры"
 
 
-def publish(catalog, target, body=TEXT, handle=None):
+def publish(catalog, body=TEXT, handle=None):
     before = catalog.snapshot()
     methods = catalog.plan_methods(before, cell(body, "А", 1)).bindings
     key = uuid4()
-    number = catalog.begin(key, before.version, target)
-    confirmation = Confirmation(
+    number = catalog.begin(key, before.version)
+    proposal = PreparedGeneration(
         compose(methods, ()), assemble_notebook(methods, "", "\n"),
         f"root-{number}", f"manifest-{number}", (),
     )
-    catalog.confirm(key, confirmation)
+    catalog.propose(key, proposal)
+    catalog.confirm(key)
     return catalog.finish(key, handle=handle)
 
 
 def test_empty_before_first_publication():
-    catalog = WorkerCatalog(uuid4())
+    catalog = WorkerCatalog()
     snapshot = catalog.snapshot()
     assert snapshot.generation is None
     assert snapshot.bindings == snapshot.modules == ()
@@ -35,11 +36,16 @@ def test_empty_before_first_publication():
 
 
 def test_same_generation_two_views():
-    catalog = WorkerCatalog(uuid4())
-    before = publish(catalog, uuid4())
+    catalog = WorkerCatalog()
+    before = publish(catalog)
     old = catalog.retain()
     delta = catalog.plan_methods(before, cell("// more\n" + TEXT, "А", 2))
-    after = catalog.rebind(before.version, delta)
+    key = uuid4()
+    proposed = catalog.begin_rebind(key, before.version, delta)
+    with pytest.raises(CatalogError):
+        catalog.snapshot()
+    after = catalog.rebind(key)
+    assert after is proposed
     assert before.generation is after.generation
     assert before.version < after.version
     assert old.snapshot.layout.placements[0].method.source.ref.revision == 1
@@ -49,40 +55,41 @@ def test_same_generation_two_views():
 
 
 def test_stale_after_rebind():
-    catalog = WorkerCatalog(uuid4())
-    target = uuid4()
-    old = publish(catalog, target)
+    catalog = WorkerCatalog()
+    old = publish(catalog)
     delta = catalog.plan_methods(old, cell("// new\n" + TEXT, "А", 2))
-    catalog.rebind(old.version, delta)
+    key = uuid4()
+    catalog.begin_rebind(key, old.version, delta)
+    catalog.rebind(key)
     with pytest.raises(CatalogError):
-        catalog.begin(uuid4(), old.version, target)
+        catalog.begin(uuid4(), old.version)
     with pytest.raises(CatalogError):
-        catalog.rebind(old.version, delta)
+        catalog.begin_rebind(uuid4(), old.version, delta)
     with pytest.raises(CatalogError):
         catalog.retain(old)
 
 
 def test_one_open_attempt():
-    catalog = WorkerCatalog(uuid4())
-    target = uuid4()
-    before = publish(catalog, target)
+    catalog = WorkerCatalog()
+    before = publish(catalog)
     key = uuid4()
-    number = catalog.begin(key, before.version, target)
+    number = catalog.begin(key, before.version)
     assert catalog.status().attempt_id == key
     for action in (catalog.snapshot, catalog.retain,
-                   lambda: catalog.begin(uuid4(), before.version, target),
+                   lambda: catalog.begin(uuid4(), before.version),
                    lambda: catalog.reject(uuid4())):
         with pytest.raises(CatalogError):
             action()
     catalog.reject(key)
     assert catalog.snapshot() is before
     key = uuid4()
-    assert catalog.begin(key, before.version, target) > number
+    assert catalog.begin(key, before.version) > number
     generation = before.generation
-    facts = Confirmation(generation.composition, before.layout, "new", "hash", ())
+    facts = PreparedGeneration(generation.composition, before.layout, "new", "hash", ())
     with pytest.raises(CatalogError):
-        catalog.confirm(uuid4(), facts)
-    catalog.confirm(key, facts)
+        catalog.propose(uuid4(), facts)
+    catalog.propose(key, facts)
+    catalog.confirm(key)
     assert catalog.status().confirmed_root == "new"
     with pytest.raises(CatalogError):
         catalog.snapshot()
@@ -92,13 +99,12 @@ def test_one_open_attempt():
 
 
 def test_retention_is_per_snapshot():
-    catalog = WorkerCatalog(uuid4())
-    target = uuid4()
+    catalog = WorkerCatalog()
     handle = object()
-    first = publish(catalog, target, handle=handle)
+    first = publish(catalog, handle=handle)
     a = catalog.retain()
     b = catalog.retain(first)
-    publish(catalog, target)
+    publish(catalog)
     for invalid in (lambda: catalog.plan_release_handle(handle),
                     lambda: catalog.plan_release(replace(a)),
                     lambda: catalog.retain(replace(first))):

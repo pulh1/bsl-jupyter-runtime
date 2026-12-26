@@ -9,7 +9,7 @@ from onec_runtime.bsl.language.lexer import tokenize
 from onec_runtime.bsl.language.parser_target import PythonParserTarget
 from onec_runtime.domain.worker.catalog import WorkerCatalog
 from onec_runtime.domain.worker.composition import compose
-from onec_runtime.domain.worker.generation import Confirmation
+from onec_runtime.domain.worker.generation import PreparedGeneration
 from onec_runtime.infrastructure.worker.epf import EpfPacker, read_worker_source
 from onec_runtime.infrastructure.worker.notebook import notebook_header
 
@@ -20,7 +20,7 @@ def test_support_once():
     ) + cell("Процедура G() Сообщить(М.Сумма(А[2])); КонецПроцедуры", "B", 2)
     composition = compose(methods, ())
     built = build_artifacts(
-        WorkerCatalog(uuid4()).snapshot(), composition, EpfPacker(), notebook_header()
+        WorkerCatalog().snapshot(), composition, EpfPacker(), notebook_header()
     )
     worker, = built.modules
     assert worker.name == "Worker"
@@ -44,17 +44,20 @@ def test_support_once():
 
 
 def test_rebound_layout_reused_then_two_edits_assemble_once(monkeypatch):
-    catalog, packer = WorkerCatalog(uuid4()), EpfPacker()
+    catalog, packer = WorkerCatalog(), EpfPacker()
     initial = catalog.snapshot()
     body = "Процедура F() КонецПроцедуры\nПроцедура G() КонецПроцедуры"
     chosen = compose(cell(body, "A", 1), ())
     first = build_artifacts(initial, chosen, packer, notebook_header())
     key = uuid4()
-    catalog.begin(key, initial.version, uuid4())
-    catalog.confirm(key, Confirmation(chosen, first.layout, "G1", "manifest", ()))
+    catalog.begin(key, initial.version)
+    catalog.propose(key, PreparedGeneration(chosen, first.layout, "G1", "manifest", ()))
+    catalog.confirm(key)
     before = catalog.finish(key)
     delta = catalog.plan_methods(before, cell("// extra\n" + body, "A", 2))
-    after = catalog.rebind(before.version, delta)
+    attempt = uuid4()
+    catalog.begin_rebind(attempt, before.version, delta)
+    after = catalog.rebind(attempt)
 
     layouts = []
     assemble = artifacts.assemble_notebook
@@ -82,13 +85,14 @@ def test_rebound_layout_reused_then_two_edits_assemble_once(monkeypatch):
 
 
 def test_different_header_moves_reused_methods():
-    catalog, packer = WorkerCatalog(uuid4()), EpfPacker()
+    catalog, packer = WorkerCatalog(), EpfPacker()
     initial = catalog.snapshot()
     chosen = compose(cell("Процедура F() КонецПроцедуры", "A", 1), ())
     first = build_artifacts(initial, chosen, packer, "// OLD\n")
     key = uuid4()
-    catalog.begin(key, initial.version, uuid4())
-    catalog.confirm(key, Confirmation(chosen, first.layout, "G1", "manifest", ()))
+    catalog.begin(key, initial.version)
+    catalog.propose(key, PreparedGeneration(chosen, first.layout, "G1", "manifest", ()))
+    catalog.confirm(key)
     before = catalog.finish(key)
     replacement = "// Новый 🐍\n"
     rebuilt = build_artifacts(before, catalog.plan_modules(before, ()), packer, replacement)

@@ -8,7 +8,7 @@ from test_worker_metadata import adapter
 from onec_runtime.application.worker import preparation
 from onec_runtime.application.worker.inputs import PreparationError, RevisionSource, TemporaryModule
 from onec_runtime.domain.worker.catalog import WorkerCatalog
-from onec_runtime.domain.worker.generation import Confirmation
+from onec_runtime.domain.worker.generation import PreparedGeneration
 
 
 def method(value):
@@ -17,8 +17,9 @@ def method(value):
 
 def confirm(catalog, composition):
     attempt = uuid4()
-    catalog.begin(attempt, catalog.snapshot().version, uuid4())
-    catalog.confirm(attempt, Confirmation(composition, None, "root", "manifest", ()))
+    catalog.begin(attempt, catalog.snapshot().version)
+    catalog.propose(attempt, PreparedGeneration(composition, None, "root", "manifest", ()))
+    catalog.confirm(attempt)
     return catalog.finish(attempt)
 
 
@@ -32,7 +33,7 @@ def test_lazy_discovery(tmp_path, monkeypatch):
     for name in "АБВГ":
         _add_metadata(tmp_path, name)
     project = adapter(tmp_path)
-    catalog = WorkerCatalog(uuid4())
+    catalog = WorkerCatalog()
     first = prepare(catalog, (module("А", method("Б.F()")), module("В", method("1"))), project)
     assert first.wiring[0].kind == "original"
     confirm(catalog, first)
@@ -54,7 +55,7 @@ def test_lazy_discovery(tmp_path, monkeypatch):
 
 def test_temporary_without_source_root():
     revisions = RevisionSource()
-    catalog = WorkerCatalog(uuid4())
+    catalog = WorkerCatalog()
     a, b = TemporaryModule("А", method("Б.F()")), TemporaryModule("Б", method("1"))
     first = prepare(catalog, (a, b), revisions=revisions)
     assert first.wiring[0].kind == "overloaded"
@@ -70,7 +71,7 @@ def test_temporary_without_source_root():
 
 def test_explicit_module_origins(tmp_path):
     _add_metadata(tmp_path, "А")
-    catalog = WorkerCatalog(uuid4())
+    catalog = WorkerCatalog()
     project = adapter(tmp_path)
     for package in (
         (), (module("Опечатка", method("1")),), (TemporaryModule("Worker", ""),),

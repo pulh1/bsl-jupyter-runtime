@@ -7,7 +7,7 @@ from uuid import UUID
 from onec_runtime.bsl.compilation.cell.compiled_cell import MethodDecl
 
 from .composition import SelectedModule, WorkerComposition, compose, replace_modules
-from .generation import Confirmation, Pin, ReleasePlan, WorkerGeneration, WorkerSnapshot
+from .generation import Pin, PreparedGeneration, ReleasePlan, WorkerGeneration, WorkerSnapshot
 from .metadata import MetadataSnapshot
 from .methods import MethodDelta, merge_methods
 
@@ -20,9 +20,9 @@ class CatalogError(RuntimeError):
 class CatalogStatus:
     """State available even while the catalog cannot issue snapshots.
 
-    ``confirmed_root`` is the last root confirmed by the catalog. It can
-    change before the new snapshot becomes available. ``attempt_id`` tracks
-    publication only, while ``releasing`` indicates an unfinished release.
+    The confirmed root changes before the new snapshot becomes available.
+    An uncertain switch hides it. The attempt ID identifies a publication
+    or a map change, while releasing indicates an unfinished release.
     """
 
     attempt_id: UUID | None
@@ -36,7 +36,8 @@ class _Attempt:
 
     id: UUID
     number: int
-    target: UUID
+    proposed: WorkerSnapshot | None = None
+    uncertain_swap: bool = False
     confirmed: bool = False
 
 
@@ -48,9 +49,8 @@ class WorkerCatalog:
     The caller serializes operations and performs all target interaction.
     """
 
-    def __init__(self, session_id: UUID):
+    def __init__(self):
         """Start a session at snapshot version zero with no published generation."""
-        self.session_id = session_id
         self._current = WorkerSnapshot(0, None, ())
         self._next_number = 1
         self._attempt: _Attempt | None = None
@@ -75,7 +75,7 @@ class WorkerCatalog:
         active = self._current.generation
         return CatalogStatus(
             self._attempt.id if self._attempt else None,
-            active.root_key if active else None,
+            active.root_key if active and not (self._attempt and self._attempt.uncertain_swap) else None,
             self._release is not None,
         )
 
@@ -105,37 +105,42 @@ class WorkerCatalog:
         if self.snapshot().version != version:
             raise CatalogError("stale worker preparation")
 
-    def rebind(self, version: int, delta: MethodDelta) -> WorkerSnapshot:
-        """Apply source-only changes to the current generation and return its view.
-
-        Unchanged bindings reuse the current snapshot. Raise CatalogError for
-        a busy catalog, a stale version or a change to executable methods.
-        """
+    def begin_rebind(self, attempt_id: UUID, version: int, delta: MethodDelta) -> WorkerSnapshot:
+        """Reserve a proposed source view until its breakpoint bindings are committed."""
         self._require_current(version)
         if delta.changed:
             raise CatalogError("method code change requires publication")
-        if self._current.bindings != delta.bindings:
-            self._current = WorkerSnapshot(version + 1, self._current.generation, delta.bindings)
-        return self._current
+        if self._current.bindings == delta.bindings:
+            return self._current
+        view = WorkerSnapshot(version + 1, self._current.generation, delta.bindings)
+        self._attempt = _Attempt(attempt_id, self._current.generation.number, proposed=view)
+        return view
 
-    def begin(self, attempt_id: UUID, snapshot_version: int, target: UUID) -> int:
-        """Reserve and return a fresh generation number for one publication.
+    def rebind(self, attempt_id: UUID) -> WorkerSnapshot:
+        """Expose only the reserved view after the matching point commit."""
+        view = self._pending(attempt_id).proposed
+        if view is None or view.generation is not self._current.generation:
+            raise CatalogError("no pending map change")
+        self._current = view
+        self._attempt = None
+        return view
 
-        The catalog must be idle, the snapshot current and the target the same
-        as for any active generation. Rejected attempts still consume a number.
-        """
+    def begin(self, attempt_id: UUID, snapshot_version: int) -> int:
+        """Reserve a generation number. Rejected publications still consume a number."""
         self._require_current(snapshot_version)
-        active = self._current.generation
-        if active and active.target_id != target:
-            raise CatalogError("target changed")
         number = self._next_number
         self._next_number += 1
-        self._attempt = _Attempt(attempt_id, number, target)
+        self._attempt = _Attempt(attempt_id, number)
         return number
+
+    def uncertain_swap(self, attempt_id: UUID) -> None:
+        """No root is known to be active until the placement ends."""
+        self._pending(attempt_id).uncertain_swap = True
 
     def _pending(self, attempt_id: UUID, *, confirmed: bool = False) -> _Attempt:
         attempt = self._attempt
-        if not attempt or attempt.id != attempt_id or attempt.confirmed != confirmed:
+        if (not attempt or attempt.id != attempt_id or attempt.confirmed != confirmed
+                or attempt.uncertain_swap):
             raise CatalogError("unexpected publication transition")
         return attempt
 
@@ -148,21 +153,29 @@ class WorkerCatalog:
         """Return whether any held view needs the outgoing root after the switch."""
         return any(view.generation is self._current.generation for view in self.retained(attempt_id))
 
-    def confirm(self, attempt_id: UUID, confirmation: Confirmation) -> None:
-        """Record the confirmed root switch and retire the previous API handle.
-
-        Independent pins survive. Snapshot access stays blocked until
-        ``finish`` so the caller can commit the matching breakpoint state.
-        """
+    def propose(self, attempt_id: UUID, prepared: PreparedGeneration) -> WorkerSnapshot:
+        """Reserve the exact candidate snapshot used for breakpoint projection."""
         attempt = self._pending(attempt_id)
+        if attempt.proposed is not None:
+            raise CatalogError("a snapshot is already proposed")
         generation = WorkerGeneration(
-            attempt.number, confirmation.composition, confirmation.layout,
-            confirmation.root_key, confirmation.manifest_id,
-            attempt.target, confirmation.registrations,
+            attempt.number, prepared.composition, prepared.layout,
+            prepared.root_key, prepared.manifest_id, prepared.registrations,
         )
-        self._current = WorkerSnapshot(
+        attempt.proposed = WorkerSnapshot(
             self._current.version + 1, generation, generation.composition.methods,
         )
+        return attempt.proposed
+
+    def confirm(self, attempt_id: UUID) -> None:
+        """Record a confirmed switch without releasing independent pins.
+
+        Snapshot access stays blocked until the matching breakpoint commit.
+        """
+        attempt = self._pending(attempt_id)
+        if attempt.proposed is None or attempt.proposed.generation is self._current.generation:
+            raise CatalogError("no pending root switch")
+        self._current = attempt.proposed
         self._handle = self._api_pin = None
         attempt.confirmed = True
 
