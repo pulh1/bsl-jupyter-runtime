@@ -1,7 +1,7 @@
-"""Project Worker source coordinates across current and retained snapshots."""
+"""Project source coordinates within one Worker snapshot."""
 from dataclasses import dataclass
 
-from onec_runtime.bsl.compilation.assembly.coordinates import project_layout
+from onec_runtime.bsl.compilation.assembly.coordinates import SourceContribution, project_layout
 from onec_runtime.bsl.source.artifacts import OriginalSource, SourceRef
 from onec_runtime.bsl.source.coordinates import LineIndex, SourceSpan
 from onec_runtime.bsl.source.mapping import CopyHit, MappedSource, SyntheticHit
@@ -50,6 +50,10 @@ class Projection:
         self.parts: tuple[_Part, ...] = ()
         self.text = ""
         self.sources: dict[SourceRef, LineIndex] = {}
+        registrations = view.generation.registrations if view.generation else ()
+        self.registration = next(
+            (item for item in registrations if item.name.casefold() == name), None,
+        )
         self.layout = view.layout if name == "worker" else None
         if self.layout is not None:
             self.text = self.layout.text
@@ -80,7 +84,7 @@ class Projection:
             return SourceLine(line)
         if self.layout is not None:
             parts = project_layout(self.layout, span)
-            if len(parts) != 1 or parts[0].source is None:
+            if len(parts) != 1 or not isinstance(parts[0], SourceContribution):
                 return SourceLine(line)
             source, hits = parts[0].source, parts[0].projection
         else:

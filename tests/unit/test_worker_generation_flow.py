@@ -9,7 +9,7 @@ from worker_cell_cases import cell
 from worker_target_cases import RootPeer
 
 from onec_runtime.application.worker.inputs import TemporaryModule
-from onec_runtime.bsl.compilation.assembly.coordinates import project_layout
+from onec_runtime.bsl.compilation.assembly.coordinates import ServiceContribution, project_layout
 from onec_runtime.bsl.source.coordinates import LineIndex, SourceSpan
 from onec_runtime.domain.worker.catalog import CatalogError
 from onec_runtime.worker_models import WorkerModuleUnit
@@ -184,3 +184,13 @@ def test_notebook_failure_projects_offset_in_second_method():
     assert part.source is b[0].source
     assert part.projection.hits[0].origin.start == part.source.text.index("Возврат")
     assert service.snapshot() is initial
+
+
+def test_notebook_header_failure_does_not_blame_first_cell():
+    peer = RootPeer()
+    peer.fail_creation = 0
+    peer.failure_position = "1,1"
+    failed = worker(peer=peer).publish_methods(cell(method("F", 42), "A", 1))
+    assert failed.status == "rejected"
+    assert failed.diagnostic.source_ref is None
+    assert failed.diagnostic.contributions == (ServiceContribution(SourceSpan(0, 1)),)

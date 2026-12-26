@@ -14,7 +14,7 @@ ALLOWED = {
     "application": ("domain.worker", "application.worker", "worker_models", *STATIC, "bsl.compilation.module",
                     "bsl.language.lexer", "bsl.language.parser_target"),
     "infrastructure": ("domain.worker", "application.worker", "infrastructure.worker", *STATIC,
-                       "application.debugger.models", "application.debugger.ports",
+                       "application.debugger.models",
                        "bsl.module_catalog", "configuration_source", "errors", "epf_container",
                        "worker_stage_protocol", "worker_epf_template"),
 }

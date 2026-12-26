@@ -1,7 +1,9 @@
 import pytest
 from worker_cell_cases import cell
 
-from onec_runtime.bsl.compilation.assembly.coordinates import project_layout, project_method
+from onec_runtime.bsl.compilation.assembly.coordinates import (
+    ServiceContribution, SourceContribution, project_layout, project_method,
+)
 from onec_runtime.bsl.compilation.assembly.layout import assemble_notebook
 from onec_runtime.bsl.source.coordinates import SourceSpan
 from onec_runtime.bsl.source.mapping import CopyHit, SyntheticHit
@@ -46,12 +48,14 @@ def test_mixed_layout_span():
     stop = layout.text.index("G()") + 1
     head, left, gap, right = project_layout(layout, SourceSpan(1, stop))
     assert head.span == SourceSpan(1, len(header))
-    assert head.source is head.projection is None
+    assert isinstance(head, ServiceContribution)
+    assert isinstance(left, SourceContribution)
     assert left.source is first.source
     assert left.span == layout.placements[0].span
     assert any(isinstance(hit, SyntheticHit) for hit in left.projection)
     assert gap.span == SourceSpan(left.span.end, left.span.end + 2)
-    assert gap.source is gap.projection is None
+    assert isinstance(gap, ServiceContribution)
+    assert isinstance(right, SourceContribution)
     assert right.source is second.source
     assert right.span == SourceSpan(gap.span.end, stop)
     assert right.projection.hits[0].origin == SourceSpan(0, len("Процедура G"))

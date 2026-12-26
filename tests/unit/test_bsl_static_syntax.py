@@ -1,9 +1,19 @@
 import pytest
 
 from onec_runtime.bsl.compilation.cell.syntax import parse_cell
-from onec_runtime.bsl.language.lexer import tokenize
+from onec_runtime.bsl.language.lexer import is_identifier, tokenize
 from onec_runtime.bsl.language.parser_target import PythonParserTarget, BslParseError, parse_raw_module
 from onec_runtime.bsl.source.coordinates import LineIndex, SourceSpan
+
+
+def test_identifier_spelling_depends_on_position():
+    assert is_identifier("Область")
+    assert is_identifier("_Ёж1")
+    assert not is_identifier("Если")
+    assert is_identifier("Если", after_dot=True)
+    for invalid in ("", "1A", " A", "X.Y", "X()", "X//", "#Region", "X\n"):
+        assert not is_identifier(invalid)
+        assert not is_identifier(invalid, after_dot=True)
 
 
 @pytest.mark.parametrize("eol", ["\n","\r\n","\r"])

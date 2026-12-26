@@ -152,7 +152,13 @@ flowchart TD
 
 ## Граница поставки
 
-Точка входа второго этапа — [WorkerService](../../src/onec_runtime/application/worker/service.py). Операции `publish_methods`, `load_modules` и `load_path` используют один [каталог](../../src/onec_runtime/domain/worker/catalog.py). Для конкретной цели вызывающая сторона передаёт [адаптер с операцией invoke(instruction)](../../src/onec_runtime/infrastructure/worker/target.py) и [порт точек останова](../../src/onec_runtime/execution/worker_points.py). [Сквозные тесты](../../tests/unit/test_worker_generation_flow.py) показывают смену состава, удержание поколения и возврат к исходнику отклонённого кандидата.
+[Артефакт публикации](../../src/onec_runtime/application/worker/artifacts.py#L33) связывает упакованные байты с конкретным `CompiledModule` или `NotebookLayout`. При совпадении исполняемых текстов можно использовать прежние байты EPF. [Диагностика](../../src/onec_runtime/application/worker/diagnostics.py#L29) использует карту ревизии кандидата, в том числе при отказе публикации.
+
+В [раскладке ноутбука](../../src/onec_runtime/bsl/compilation/assembly/coordinates.py) служебный заголовок и разделители дают `ServiceContribution`. Участок метода даёт `SourceContribution` с исходником и проекцией. Для запроса, пересекающего несколько участков, сохраняются все части по порядку. Ошибку в заголовке нельзя приписать первой ячейке.
+
+При прямом и обратном поиске по [карте исходника](../../src/onec_runtime/bsl/source/mapping.py) точная копия сохраняет вид координаты. Для диапазона обе стороны `CopyHit` имеют тип `SourceSpan`, для направленной границы — `Boundary`. Замены и вставки сохраняют собственные правила проекции. [Проверка типов и координат](../../tests/unit/test_bsl_projection_types.py) охватывает оба направления.
+
+Операции `publish_methods`, `load_modules` и `load_path` используют один [каталог](../../src/onec_runtime/domain/worker/catalog.py). При интеграции с отладчиком [WorkerBinding](../../src/onec_runtime/infrastructure/worker/binding.py) выдаёт команде [BoundWorker](../../src/onec_runtime/application/worker/service.py#L184) с уже выбранными портами. Согласно [решению о точках](../superpowers/specs/2026-12-26-rdbg-worker-design.md#L202), Worker отвечает за проекцию координат по картам одного снимка. Исполнение через `PointsPort` согласует привязки с общим набором точек сеанса. [Сквозные тесты](../../tests/unit/test_worker_generation_flow.py) показывают смену состава, удержание поколения и возврат к исходнику отклонённого кандидата.
 
 На выходе доступен согласованный снимок с поколением, составом, экспортами, связями и картами исходников. Если изменились только привязки методов к исходникам, каталог выдаёт новый снимок того же поколения. При отказе или неизвестном исходе приложение сообщает [результат попытки](../superpowers/specs/2026-12-22-worker-generation-design.md#как-определить-исход).
 

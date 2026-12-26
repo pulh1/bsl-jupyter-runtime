@@ -14,7 +14,7 @@ from onec_runtime.breakpoint_workspace import (
     StaleWorkspace,
     WorkspaceSnapshot,
 )
-from onec_runtime.application.execution.worker_projection import (
+from onec_runtime.application.worker.projection import (
     LineMapping, Projection as _Projection, SourceLine, map_generated_line, resolve_source_line,
 )
 from onec_runtime.bsl.source.artifacts import SourceRef

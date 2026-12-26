@@ -3,7 +3,7 @@
 For an authorized run set ONEC_RUN_WORKER_UNIVERSE_INTEGRATION=1 and supply
 the harness as a pytest plugin with `-p <provider>`. Its function-scoped
 worker_generation_access fixture yields a resolved WorkerAccess with a real
-debugger port and points, bound to a fresh stopped service context for this test.
+service evaluation and points, bound to a fresh stopped service context for this test.
 It must supply a command with no running Worker frame and no active breakpoints.
 
 The provider owns the existing Worker universe platform preflight, fresh
@@ -58,9 +58,7 @@ class _LiveWorker:
 
     def __init__(self, access: WorkerAccess, project: Path | None = None):
         self._access = access
-        self.frame = access.frame
         self.points = access.points
-        self.debugger = self
         self.mutations = 0
         revisions = RevisionSource()
         self.metadata = None
@@ -81,14 +79,14 @@ class _LiveWorker:
     def require_valid(self):
         self._access.require_valid()
 
-    def evaluate(self, frame, expression, options):
+    def evaluate_service(self, expression, options):
         self.mutations += 1
-        return self._access.debugger.evaluate(frame, expression, options)
+        return self._access.evaluate_service(expression, options)
 
     def probe(self, instruction: str) -> str:
         self.require_valid()
-        reply = self._access.debugger.evaluate(self.frame, service_expression(instruction), EvalOptions())
-        match reply.result:
+        reply = self._access.evaluate_service(service_expression(instruction), EvalOptions())
+        match reply:
             case Completed(Scalar(value)):
                 return value.value_string or value.presentation
             case _:

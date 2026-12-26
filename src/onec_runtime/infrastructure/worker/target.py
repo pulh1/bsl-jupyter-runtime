@@ -6,8 +6,6 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from onec_runtime.application.debugger.models import FrameAddress
-from onec_runtime.application.debugger.ports import DebuggerPort
 from onec_runtime.application.worker.artifacts import PublicationArtifacts
 from onec_runtime.application.worker.ports import CompilationFailure, Evidence, PreparedRoot, TargetPlan
 from onec_runtime.bsl.source.artifacts import OriginalSource
@@ -17,7 +15,7 @@ from onec_runtime.domain.worker.generation import WorkerGeneration
 from .receipts import Manifest, Release, decode
 from .registrations import RegistrationStore, registration_name
 from .roots import build_discard, build_prepare, build_release, build_swap
-from .stage import ServiceFrame, StageAdapter
+from .stage import ServiceEvaluation, ServiceFrame, StageAdapter
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -56,8 +54,8 @@ def _manifest_id(
 class TargetAdapter:
     """One command's access to the placement's persistent registrations."""
 
-    def __init__(self, store: RegistrationStore, debugger: DebuggerPort, frame: FrameAddress):
-        self._service = ServiceFrame(debugger, frame)
+    def __init__(self, store: RegistrationStore, evaluate_service: ServiceEvaluation):
+        self._service = ServiceFrame(evaluate_service)
         self._store = store
         self._staging: dict[UUID, _Staging] = {}
 

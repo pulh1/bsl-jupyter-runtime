@@ -23,7 +23,7 @@ class Command:
     def __init__(self, peer=None, points=None):
         self.points = points or Points(Target())
         self.debugger = Debugger(peer or RootPeer())
-        self.frame = self.debugger.frame
+        self.evaluate_service = self.debugger.evaluate
         self.active = True
 
     def require_valid(self):

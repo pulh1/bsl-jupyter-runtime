@@ -1,36 +1,39 @@
 """Resolve service access at the boundary of an already selected placement."""
 from dataclasses import dataclass
 
-from onec_runtime.application.debugger.models import FrameAddress
+from onec_runtime.application.debugger.models import EvalOptions, Evaluation, Result
 from onec_runtime.domain.execution.frames import AccessDenied, FrameBindings
 
 from .access import CommandAccess
-from .worker_points import PointWorkspace, WorkerPoints
+from .worker_points import BreakpointWorkspace, WorkerPoints
 
 
 @dataclass(frozen=True, slots=True)
 class PublicationAccess:
-    """All ports and the service address for this command only."""
+    """Expose only service evaluation and Worker point coordination."""
 
-    debugger: CommandAccess
-    frame: FrameAddress
+    _access: CommandAccess
     points: WorkerPoints
 
     def require_valid(self) -> None:
         """Reject local work with a stale command view."""
-        self.debugger.require_valid()
+        self._access.require_valid()
+
+    def evaluate_service(self, expression: str, options: EvalOptions) -> Result[Evaluation]:
+        """Deliver the result after execution has applied the observations."""
+        return self._access.evaluate_service(expression, options).result
 
 
 class Placement:
     """A service loop and the points workspace that belongs to it."""
 
-    def __init__(self, frames: FrameBindings, workspace: PointWorkspace):
+    def __init__(self, frames: FrameBindings, workspace: BreakpointWorkspace):
         self._frames = frames
         self._workspace = workspace
 
     def resolve(self, access: CommandAccess) -> PublicationAccess:
-        """Require this loop's current command before selecting its service frame."""
-        if access.state is not self._frames:
+        """Require this loop's current command before handing off to Worker."""
+        if access.stop.session != self._frames.session:
             raise AccessDenied("Foreign service loop")
-        frame = access.service_frame()
-        return PublicationAccess(access, frame, WorkerPoints(self._workspace, access))
+        access.require_valid()
+        return PublicationAccess(access, WorkerPoints(self._workspace, access._install_points))

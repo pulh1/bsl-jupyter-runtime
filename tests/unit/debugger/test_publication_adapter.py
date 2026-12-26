@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from onec_runtime.application.debugger.models import Completed, Diagnostic, EvaluationError, Outcome
+from onec_runtime.application.debugger.models import Completed, Diagnostic, EvaluationError
 from onec_runtime.infrastructure.worker.registrations import RegistrationStore
 from onec_runtime.infrastructure.worker.target import TargetAdapter
 from worker_target_cases import Debugger, RootPeer, candidate, prepare, selected
@@ -12,7 +12,7 @@ from worker_target_cases import Debugger, RootPeer, candidate, prepare, selected
 def test_distinguish_unsent_and_possible_swap(outcome):
     peer = RootPeer()
     debugger = Debugger(peer)
-    target = TargetAdapter(RegistrationStore(uuid4()), debugger, debugger.frame)
+    target = TargetAdapter(RegistrationStore(uuid4()), lambda *args: debugger.evaluate(*args))
     prepared = prepare(target, candidate(selected("М")))
     if outcome == "stopped":
         debugger.denied = True
@@ -23,7 +23,7 @@ def test_distinguish_unsent_and_possible_swap(outcome):
 
         def error_after_write(*args):
             evaluate(*args)
-            return Outcome(Completed(EvaluationError(Diagnostic("error"))))
+            return Completed(EvaluationError(Diagnostic("error")))
 
         debugger.evaluate = error_after_write
     result = target.swap_root(prepared, False)
@@ -58,11 +58,14 @@ def test_receipts_across_real_debugger_codec(rig, corrupt_field):
             raw = "|".join(fields)
         return rig.value(text=raw)
 
+    def evaluate_service(expression, options):
+        return rig.session.evaluate(rig.frame, expression, options).result
+
     def publish(n):
         rig.respond(respond, respond, respond)
         return publisher.publish(
             catalog.snapshot(), *candidate(selected("М", str(n))),
-            target=TargetAdapter(store, rig.session, rig.frame), points=points, policy="strict",
+            target=TargetAdapter(store, evaluate_service), points=points, policy="strict",
         )
 
     result = publish(1)
@@ -77,7 +80,7 @@ def test_receipts_across_real_debugger_codec(rig, corrupt_field):
     assert result.snapshot.generation.root_key in peer.retained
     rig.respond(respond)
     release = Releaser(catalog).release(
-        pin, target=TargetAdapter(store, rig.session, rig.frame), points=points,
+        pin, target=TargetAdapter(store, evaluate_service), points=points,
     )
     assert release.status == "confirmed"
     assert not peer.retained and rig.calls == ["evalExpr"] * 7

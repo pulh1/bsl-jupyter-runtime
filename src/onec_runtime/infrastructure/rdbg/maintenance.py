@@ -10,6 +10,7 @@ from uuid import UUID
 from onec_runtime.application.debugger import models as m
 from onec_runtime.application.execution.access import (
     AccessDenied, CommandAccess, OwnedProcess, SessionBusy, apply_observations,
+    terminate_interrupted_work,
 )
 from onec_runtime.domain.execution.frames import FrameBindings, StopRef
 
@@ -90,6 +91,7 @@ class Maintenance:
             self._execution = execution_id
             self._stop = False
         access = None
+        live = True
         try:
             with self._guard:
                 self._guard.wait_for(lambda: not self._tick)
@@ -97,12 +99,11 @@ class Maintenance:
             apply_observations(state, pending)
             if not self._admit():
                 raise AccessDenied("Command interrupted before handoff")
-            access = CommandAccess(state, self._session, self._admit, expected=expected)
-            access.observations.extend(pending)
+            access = CommandAccess(state, self._session, lambda: live and self._admit(),
+                                   expected=expected, observations=pending)
             yield access
         finally:
-            if access is not None:
-                access.revoke()
+            live = False
             with self._guard:
                 terminate = self._stop and access is not None and access.remote_work_possible
                 if access is not None and access.unresolved:
@@ -113,7 +114,7 @@ class Maintenance:
                 self._guard.notify_all()
             if terminate:
                 try:
-                    self.termination = access.terminate_interrupted_work(self._session, self._process)
+                    self.termination = terminate_interrupted_work(state, self._session, self._process)
                 finally:
                     with self._guard:
                         self._control = False

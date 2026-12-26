@@ -4,41 +4,38 @@ from __future__ import annotations
 from typing import Protocol
 from uuid import UUID
 
-from onec_runtime.application.debugger.models import FrameAddress
-from onec_runtime.application.debugger.ports import DebuggerPort
 from onec_runtime.application.worker.artifacts import PackPort
 from onec_runtime.application.worker.inputs import RevisionSource
 from onec_runtime.application.worker.metadata import MetadataPort
-from onec_runtime.application.worker.ports import PointsPort
-from onec_runtime.application.worker.service import BoundWorker, WorkerService
+from onec_runtime.application.worker.service import BoundWorker, CommandScope, WorkerService
 
 from .registrations import RegistrationStore
+from .stage import ServiceEvaluation
 from .target import TargetAdapter
 
 
-class WorkerAccess(Protocol):
+class WorkerAccess(CommandScope, Protocol):
     """Execution has selected a service frame and the command's revocable ports."""
 
-    debugger: DebuggerPort
-    frame: FrameAddress
-    points: PointsPort
-
-    def require_valid(self) -> None:
-        """Raise when this command can no longer use the placement."""
+    @property
+    def evaluate_service(self) -> ServiceEvaluation:
+        """Return the evaluation operation bound to this command's service frame."""
         ...
 
 
-class PlacementOwner(Protocol):
+class PlacementOwner[Access](Protocol):
     """Resolve only commands belonging to the original service loop."""
 
-    def resolve(self, access: object) -> WorkerAccess: ...
+    def resolve(self, access: Access) -> WorkerAccess:
+        """Resolve the Worker operations available to the presented command."""
+        ...
 
 
-class WorkerBinding:
+class WorkerBinding[Access]:
     """One placement, shared by all commands proven to use the same context."""
 
     def __init__(
-        self, owner: PlacementOwner, placement_id: UUID, *, metadata: MetadataPort | None,
+        self, owner: PlacementOwner[Access], placement_id: UUID, *, metadata: MetadataPort | None,
         revisions: RevisionSource, packer: PackPort, header: str, runtime_generation: int = 1,
         context_generation: int = 1,
     ):
@@ -49,8 +46,8 @@ class WorkerBinding:
             context_generation=context_generation,
         )
 
-    def for_command(self, access: object) -> BoundWorker:
+    def for_command(self, access: Access) -> BoundWorker:
         """Reject unrelated access before exposing even a local catalog operation."""
         command = self._owner.resolve(access)
-        target = TargetAdapter(self._store, command.debugger, command.frame)
+        target = TargetAdapter(self._store, command.evaluate_service)
         return BoundWorker(self._service, command, target)

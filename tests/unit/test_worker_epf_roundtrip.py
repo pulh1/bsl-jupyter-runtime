@@ -102,9 +102,9 @@ def test_same_module_text_reuses_bytes_and_binds_new_revision(monkeypatch):
     updated = catalog.plan_modules(before, (edited,))
     current, = build_artifacts(before, updated, packer, notebook_header()).modules
     assert current.packed is previous.packed
-    assert previous.source is module.compiled.source
-    assert current.source is edited.compiled.source
+    assert previous.code is module.compiled
+    assert current.code is edited.compiled
     for candidate in (previous, current):
         start = candidate.text.index("7;")
-        hit, = candidate.source_map.project(SourceSpan(start, start + 1))
+        hit, = candidate.code.executable.source_map.project(SourceSpan(start, start + 1))
         assert hit.origin == SourceSpan(source.index("7"), source.index("7") + 1)

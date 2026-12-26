@@ -9,15 +9,25 @@ from onec_runtime.bsl.source.mapping import ProjectionResult
 
 
 @dataclass(frozen=True, slots=True)
-class Contribution:
-    """Worker range with its method-local projection, or a service range."""
+class ServiceContribution:
+    """A header or separator range without an author source."""
 
     span: SourceSpan
-    source: OriginalSource | None = None
-    projection: ProjectionResult | None = None
 
 
-def project_method(placement: Placement, span: SourceSpan) -> ProjectionResult:
+@dataclass(frozen=True, slots=True)
+class SourceContribution:
+    """A generated range paired with its exact revision and local projection."""
+
+    span: SourceSpan
+    source: OriginalSource
+    projection: ProjectionResult[SourceSpan]
+
+
+type Contribution = ServiceContribution | SourceContribution
+
+
+def project_method(placement: Placement, span: SourceSpan) -> ProjectionResult[SourceSpan]:
     """Project a Worker span contained in the placement into its original cell."""
     return placement.method.executable.source_map.project(span.shift(-placement.start))
 
@@ -26,7 +36,7 @@ def project_layout(layout: NotebookLayout, span: SourceSpan) -> tuple[Contributi
     """Partition a Worker query, preserving header and separator ranges in order."""
     if not span.length or span.end > len(layout.text):
         raise ValueError("expected a nonempty span within the Worker module")
-    parts = []
+    parts: list[Contribution] = []
     cursor = span.start
     for placement in layout.placements:
         if placement.start >= span.end:
@@ -35,11 +45,11 @@ def project_layout(layout: NotebookLayout, span: SourceSpan) -> tuple[Contributi
         if overlap is None:
             continue
         if cursor < overlap.start:
-            parts.append(Contribution(SourceSpan(cursor, overlap.start)))
+            parts.append(ServiceContribution(SourceSpan(cursor, overlap.start)))
         parts.append(
-            Contribution(overlap, placement.method.source, project_method(placement, overlap))
+            SourceContribution(overlap, placement.method.source, project_method(placement, overlap))
         )
         cursor = overlap.end
     if cursor < span.end:
-        parts.append(Contribution(SourceSpan(cursor, span.end)))
+        parts.append(ServiceContribution(SourceSpan(cursor, span.end)))
     return tuple(parts)

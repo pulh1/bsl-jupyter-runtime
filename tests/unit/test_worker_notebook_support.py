@@ -39,7 +39,8 @@ def test_support_once():
     assert {d.Name for d in declarations if d.Export} == {
         "__Jupyter1C_ВойтиВОкружение", "__Jupyter1C_ВыйтиИзОкружения", "F", "G",
     }
-    for placement in worker.placements:
+    assert worker.code is built.layout
+    for placement in worker.code.placements:
         assert text[placement.start:placement.span.end] == placement.method.executable.text
 
 

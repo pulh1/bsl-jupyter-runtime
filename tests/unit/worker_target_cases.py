@@ -264,29 +264,25 @@ def instruction(expression):
 
 class Debugger:
     def __init__(self, peer):
-        from onec_runtime.application.debugger.models import FrameAddress
-
         self.peer = peer
-        self.frame = FrameAddress(uuid4(), 3)
         self.calls = []
         self.denied = False
 
-    def evaluate(self, frame, expression, options):
+    def evaluate(self, expression, options):
         from onec_runtime.application.debugger.models import (
-            Completed, Diagnostic, NotSent, Outcome, Scalar, Unknown, Value,
+            Completed, Diagnostic, NotSent, Scalar, Unknown, Value,
         )
 
-        assert frame == self.frame
         if self.denied:
-            return Outcome(NotSent(Diagnostic("stopped")))
-        self.calls.append(frame)
+            return NotSent(Diagnostic("stopped"))
+        self.calls.append(expression)
         try:
             reply = self.peer(instruction(expression))
         except TimeoutError:
             reply = None
         if reply is None:
-            return Outcome(Unknown(Diagnostic("missing")))
-        return Outcome(Completed(Scalar(Value("Строка", value_string=reply))))
+            return Unknown(Diagnostic("missing"))
+        return Completed(Scalar(Value("Строка", value_string=reply)))
 
 
 def adapter(peer, store=None):
@@ -294,4 +290,4 @@ def adapter(peer, store=None):
     from onec_runtime.infrastructure.worker.target import TargetAdapter
 
     debugger = Debugger(peer)
-    return TargetAdapter(store or RegistrationStore(uuid4()), debugger, debugger.frame)
+    return TargetAdapter(store or RegistrationStore(uuid4()), debugger.evaluate)

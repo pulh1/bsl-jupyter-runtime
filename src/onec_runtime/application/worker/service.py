@@ -171,7 +171,10 @@ class WorkerService:
 class CommandScope(Protocol):
     """Lifetime of a command's granted Worker resources."""
 
-    points: PointsPort
+    @property
+    def points(self) -> PointsPort:
+        """Access the command's breakpoint coordinator without replacing it."""
+        ...
 
     def require_valid(self) -> None:
         """Reject use after the grant expires."""

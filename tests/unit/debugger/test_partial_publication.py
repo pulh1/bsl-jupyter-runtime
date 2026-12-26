@@ -49,7 +49,7 @@ def test_authorized_cleanup_uses_only_new_command_ports():
     fresh = Command(peer)
     settled = binding.for_command(fresh).reconcile(result.attempt_id)
     assert settled.status == "not_sent" and not peer.context
-    assert fresh.debugger.calls == [fresh.frame]
+    assert len(fresh.debugger.calls) == 1
     assert len(peer.sent) == 1 and len(peer.created) == 1
 
 

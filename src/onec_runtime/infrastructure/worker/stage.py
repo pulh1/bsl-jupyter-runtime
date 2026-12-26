@@ -1,11 +1,11 @@
 """One physical staging plan for one publication attempt."""
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID, uuid5
 
 from onec_runtime.application.debugger.models import (
-    Completed, EvalOptions, FrameAddress, NotSent, Rejected, Scalar,
+    Completed, EvalOptions, Evaluation, NotSent, Rejected, Result, Scalar,
 )
-from onec_runtime.application.debugger.ports import DebuggerPort
 from onec_runtime.application.worker.ports import Evidence
 from onec_runtime.errors import ProtocolError
 from onec_runtime.worker_stage_protocol import (
@@ -18,6 +18,9 @@ from .literals import bsl_string_literal
 from .registrations import RegistrationStore
 
 
+type ServiceEvaluation = Callable[[str, EvalOptions], Result[Evaluation]]
+
+
 def service_expression(instruction: str) -> str:
     """Use the supplied service context without advancing its command loop."""
     code = bsl_string_literal(instruction + "\nРезультатИнструкции = Результат;")
@@ -28,13 +31,11 @@ def service_expression(instruction: str) -> str:
 class ServiceFrame:
     """Evaluate one receipt-bearing instruction on an already selected frame."""
 
-    debugger: DebuggerPort
-    frame: FrameAddress
+    evaluate_service: ServiceEvaluation
 
     def evaluate(self, instruction: str, action: str, attempt: UUID,
                  index: int | None = None) -> Evidence | str:
-        outcome = self.debugger.evaluate(self.frame, service_expression(instruction), EvalOptions())
-        match outcome.result:
+        match self.evaluate_service(service_expression(instruction), EvalOptions()):
             case Completed(Scalar(value)):
                 return value.value_string or value.presentation
             case NotSent():

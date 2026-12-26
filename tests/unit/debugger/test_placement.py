@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from onec_runtime.application.execution.worker_binding import Placement
-from onec_runtime.application.execution.worker_points import PointWorkspace
+from onec_runtime.application.execution.worker_points import BreakpointWorkspace
 from onec_runtime.domain.execution.frames import AccessDenied, FrameBindings
 from onec_runtime.infrastructure.rdbg.maintenance import Maintenance
 
@@ -15,7 +15,7 @@ from test_worker_service import placement
 def bound(rig):
     frames = FrameBindings()
     frames.open_service(rig.frame.target, (0,), 0)
-    points = PointWorkspace((rig.location,))
+    points = BreakpointWorkspace((rig.location,))
     binding = placement(Placement(frames, points))
     return frames, Maintenance(rig.session, interval_s=5), binding, points
 
@@ -43,4 +43,19 @@ def test_unrelated_capture_rejected_before_access(rig):
         state.open_capture(rig.other_ref, (0, 2), 0, 2, main_id=17)
     with pytest.raises(AccessDenied):
         state.open_capture(rig.frame.target, (0, 2), 0, 2, main_id=18)
+    assert not rig.calls
+
+
+def test_borrowed_evaluation_cannot_follow_the_next_command(rig):
+    from onec_runtime.application.debugger.models import EvalOptions, NotSent
+
+    state, owner, _, workspace = bound(rig)
+    placement_owner = Placement(state, workspace)
+    with owner.command(uuid4(), state) as access:
+        command = placement_owner.resolve(access)
+        assert not hasattr(command, "frame")
+        assert not hasattr(command, "debugger")
+        evaluate = command.evaluate_service
+    with owner.command(uuid4(), state):
+        assert isinstance(evaluate("Expired()", EvalOptions()), NotSent)
     assert not rig.calls

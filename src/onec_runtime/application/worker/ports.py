@@ -114,25 +114,25 @@ class PointsUnavailable(PointsRejected):
     """An earlier installation has no confirmed outcome."""
 
 
-class PointsPort(Protocol):
-    """Coordinate breakpoint bindings for the selected and retained source views."""
+class PointsPort[Plan](Protocol):
+    """Return the coordinator's own plan to it for installation and settlement."""
 
     def require_available(self) -> None:
         """Raise PointsUnavailable before dispatch if an earlier installation is unresolved."""
         ...
 
-    def prepare(self, views: tuple[WorkerSnapshot, ...], policy: str) -> object:
+    def prepare(self, views: tuple[WorkerSnapshot, ...], policy: str) -> Plan:
         """Plan bindings for the proposed current view followed by all retained views."""
         ...
 
-    def install(self, plan: object) -> None:
+    def install(self, plan: Plan) -> None:
         """Apply the proposed locations while preserving unrelated workspace entries."""
         ...
 
-    def commit(self, plan: object) -> None:
+    def commit(self, plan: Plan) -> None:
         """Record the confirmed bindings and any removals in the local definitions."""
         ...
 
-    def restore(self, plan: object) -> None:
+    def restore(self, plan: Plan) -> None:
         """Reinstate the previous locations after a proven refusal to switch roots."""
         ...

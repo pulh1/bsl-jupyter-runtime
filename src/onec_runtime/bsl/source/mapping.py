@@ -11,6 +11,7 @@ from bisect import bisect_right
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
+from typing import overload
 
 from .coordinates import Boundary, Query, SourceSpan, _require_int, _require_str
 
@@ -50,14 +51,14 @@ def _start(query: Query) -> int:
 
 
 @dataclass(frozen=True, slots=True)
-class CopyHit:
+class CopyHit[Q: Query]:
     """Exact match between `generated` and `origin` for the selected portion.
 
     Ranges have the same length. Boundaries keep their side across the copy.
     """
 
-    generated: Query
-    origin: Query
+    generated: Q
+    origin: Q
 
     def __post_init__(self) -> None:
         _check_query(self.generated)
@@ -68,12 +69,13 @@ class CopyHit:
         elif not isinstance(self.origin, SourceSpan) or self.generated.length != self.origin.length:
             raise ValueError("a copied span must preserve its length")
 
-    def _project_through(self, inner: SourceMap) -> tuple[Hit, ...]:
+    def _project_through(self: CopyHit[Query], inner: SourceMap) -> tuple[Hit[Query], ...]:
         """Shift each inner match back to its portion of the outer output."""
         delta = _start(self.generated) - _start(self.origin)
+        projection: ProjectionResult[Query] = inner.project(self.origin)
         return tuple(
             replace(part, generated=part.generated.shift(delta))
-            for part in inner.project(self.origin)
+            for part in projection
         )
 
 
@@ -92,19 +94,17 @@ class DerivedHit:
         _check_query(self.generated)
         _require_span(self.origin)
 
-    def _project_through(self, inner: SourceMap) -> tuple[Hit, ...]:
+    def _project_through(self, inner: SourceMap) -> tuple[DerivedHit | SyntheticHit, ...]:
         """Keep the same outer range for each contribution to the replacement.
 
         There is no character-level split to recover. If the replaced text
         included an insertion, that branch keeps its synthetic anchor.
         """
-        result: list[Hit] = []
+        result: list[DerivedHit | SyntheticHit] = []
         for part in inner.project(self.origin):
             if isinstance(part, SyntheticHit):
                 result.append(SyntheticHit(self.generated, part.anchor))
             else:
-                # A range query through a copy or a derivation always yields a range.
-                assert isinstance(part.origin, SourceSpan)
                 result.append(DerivedHit(self.generated, part.origin))
         return tuple(result)
 
@@ -124,7 +124,7 @@ class SyntheticHit:
         _check_query(self.generated)
         _check_anchor(self.anchor)
 
-    def _project_through(self, inner: SourceMap) -> tuple[Hit, ...]:
+    def _project_through(self, inner: SourceMap) -> tuple[SyntheticHit, ...]:
         """Follow the anchor alone. A boundary through Derive becomes a range."""
         if self.anchor is None:
             return (self,)
@@ -134,7 +134,8 @@ class SyntheticHit:
         )
 
 
-Hit = CopyHit | DerivedHit | SyntheticHit
+# Only a copy preserves the query kind in both directions.
+type Hit[Q: Query] = CopyHit[Q] | DerivedHit | SyntheticHit
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,13 +154,13 @@ class Copy:
         if self.generated.length != self.origin.length:
             raise ValueError("copy must preserve length")
 
-    def project(self, query: Query) -> CopyHit | None:
+    def project(self, query: Query) -> CopyHit[Query] | None:
         clipped = self.generated.intersect(query)
         if clipped is None:
             return None
         return CopyHit(clipped, clipped.shift(self.origin.start - self.generated.start))
 
-    def candidate(self, query: Query) -> CopyHit | None:
+    def candidate(self, query: Query) -> CopyHit[Query] | None:
         clipped = self.origin.intersect(query)
         if clipped is None:
             return None
@@ -220,7 +221,7 @@ class Synthetic:
 Segment = Copy | Derive | Synthetic
 
 
-def _input_coordinate(item: Segment | Hit) -> Anchor:
+def _input_coordinate(item: Segment | Hit[Query]) -> Anchor:
     return item.anchor if isinstance(item, (Synthetic, SyntheticHit)) else item.origin
 
 
@@ -238,13 +239,13 @@ def _check_length(length: int) -> None:
         raise ValueError("map length must be nonnegative")
 
 
-def _ordered_hits(hits: Iterable[Hit]) -> tuple[Hit, ...]:
+def _ordered_hits(hits: Iterable[Hit[Query]]) -> tuple[Hit[Query], ...]:
     """Remove exact duplicates, preserving discovery order at equal output offsets."""
     return tuple(sorted(dict.fromkeys(hits), key=lambda hit: _start(hit.generated)))
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectionResult:
+class ProjectionResult[Q: Query]:
     """All contributions to a query in the outermost output.
 
     Several `hits` may share one output range, including both derived and
@@ -253,7 +254,7 @@ class ProjectionResult:
     there are no hits, so the next step can still check compatibility.
     """
 
-    hits: tuple[Hit, ...]
+    hits: tuple[Hit[Q], ...]
     input_length: int
 
     def __post_init__(self) -> None:
@@ -261,13 +262,13 @@ class ProjectionResult:
         if type(self.hits) is not tuple:
             raise ValueError("hits must be an immutable tuple")
 
-    def __iter__(self) -> Iterator[Hit]:
+    def __iter__(self) -> Iterator[Hit[Q]]:
         return iter(self.hits)
 
     def __bool__(self) -> bool:
         return bool(self.hits)
 
-    def project(self, inner: SourceMap) -> ProjectionResult:
+    def project(self, inner: SourceMap) -> ProjectionResult[Query]:
         """Follow origins and anchors through the preceding transformation.
 
         For A → B → C, project a query on C through the B → C map first.
@@ -328,7 +329,13 @@ class SourceMap:
         if len(normalized) != len(self.segments):
             object.__setattr__(self, "segments", tuple(normalized))
 
-    def project(self, query: Query) -> ProjectionResult:
+    @overload
+    def project(self, query: SourceSpan) -> ProjectionResult[SourceSpan]: ...
+
+    @overload
+    def project(self, query: Boundary) -> ProjectionResult[Boundary]: ...
+
+    def project(self, query: Query) -> ProjectionResult[Query]:
         """Find the input contributions to a nonempty output span or boundary.
 
         Search by the selected character so a boundary at a join picks
@@ -337,7 +344,7 @@ class SourceMap:
         _check_query(query, self.output_length)
         first = query._neighbor if isinstance(query, Boundary) else query.start
         index = bisect_right(self.segments, first, key=lambda segment: segment.generated.end)
-        hits: list[Hit] = []
+        hits: list[Hit[Query]] = []
         for i in range(index, len(self.segments)):
             segment = self.segments[i]
             hit = segment.project(query)
@@ -348,7 +355,13 @@ class SourceMap:
                 break
         return ProjectionResult(tuple(hits), self.input_length)
 
-    def candidates(self, query: Query) -> tuple[Hit, ...]:
+    @overload
+    def candidates(self, query: SourceSpan) -> tuple[Hit[SourceSpan], ...]: ...
+
+    @overload
+    def candidates(self, query: Boundary) -> tuple[Hit[Boundary], ...]: ...
+
+    def candidates(self, query: Query) -> tuple[Hit[Query], ...]:
         """Return output placements matching the input in generated order.
 
         Copies may yield several placements on one line. Derived ranges
@@ -360,7 +373,7 @@ class SourceMap:
         )
 
 
-def candidate_chain(outer_to_inner: tuple[SourceMap, ...], original: Query) -> tuple[Hit, ...]:
+def candidate_chain(outer_to_inner: tuple[SourceMap, ...], original: Query) -> tuple[Hit[Query], ...]:
     """Find final placements of `original` across a nonempty chain of maps.
 
     Supply maps in projection order, from final output back to original
@@ -384,9 +397,9 @@ def candidate_chain(outer_to_inner: tuple[SourceMap, ...], original: Query) -> t
     # A replacement may span several origins and anchors. Reproject to recover
     # the proven ranges, keeping only branches that reached the requested input.
     first, *rest = outer_to_inner
-    result: list[Hit] = []
+    result: list[Hit[Query]] = []
     for query in queries:
-        projection = first.project(query)
+        projection: ProjectionResult[Query] = first.project(query)
         for inner in rest:
             projection = projection.project(inner)
         for hit in projection:

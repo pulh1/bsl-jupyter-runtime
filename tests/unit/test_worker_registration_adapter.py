@@ -10,7 +10,7 @@ from worker_target_cases import Debugger, StagePeer, candidate, selected
 
 def service(peer):
     debugger = Debugger(peer)
-    return ServiceFrame(debugger, debugger.frame)
+    return ServiceFrame(debugger.evaluate)
 
 
 def artifacts_for(count):

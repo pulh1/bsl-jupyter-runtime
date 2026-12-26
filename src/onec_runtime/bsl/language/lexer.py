@@ -41,11 +41,16 @@ _PREPROCESSOR_ONLY_KEYWORDS = {
     "NATIVE": "NATIVE", "STACK": "STACK",
 }
 
-# Name validation reserves both language and preprocessor keywords.
+# Module names and directives reserve both sets of keywords.
 KEYWORDS = _LANGUAGE_KEYWORDS | _PREPROCESSOR_ONLY_KEYWORDS
 
 _ID = re.compile(r"[A-Za-zА-Яа-яЁё_][0-9A-Za-zА-Яа-яЁё_]*")
 _NUMBER = re.compile(r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def is_identifier(text: str, *, after_dot: bool = False) -> bool:
+    """Match one complete variable or member name in an ordinary BSL expression."""
+    return _ID.fullmatch(text) is not None and (after_dot or text.upper() not in _LANGUAGE_KEYWORDS)
 
 
 @dataclass(frozen=True, slots=True)

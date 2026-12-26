@@ -5,11 +5,11 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from onec_runtime.application.debugger.models import Disconnection, SourcePoint, Stop
-from onec_runtime.application.execution.access import CommandAccess, OwnedProcess
+from onec_runtime.application.execution.access import OwnedProcess
+from onec_runtime.application.execution.context import CommandContext
 from onec_runtime.application.execution.worker_binding import Placement
-from onec_runtime.application.execution.worker_points import PointWorkspace
+from onec_runtime.application.execution.worker_points import BreakpointWorkspace
 from onec_runtime.application.worker.inputs import RevisionSource
-from onec_runtime.application.worker.service import BoundWorker
 from onec_runtime.bsl.module_catalog import SessionCommonModuleCatalog
 from onec_runtime.domain.execution.frames import FrameBindings, StopRef
 
@@ -51,7 +51,7 @@ class LiveBinding:
         self.frames = FrameBindings()
         levels = tuple(frame.address.level for frame in stop.frames)
         self.frames.open_service(stop.target, levels, service_level)
-        self.workspace = PointWorkspace(service_points)
+        self.workspace = BreakpointWorkspace(service_points)
         revisions = RevisionSource()
         metadata = None
         if project is not None:
@@ -66,10 +66,11 @@ class LiveBinding:
 
     @contextmanager
     def command(self, execution_id: UUID, *, expected: StopRef | None = None
-                ) -> Iterator[tuple[CommandAccess, BoundWorker]]:
-        """Borrow the debugger and the matching Worker for one accepted call."""
+                ) -> Iterator[CommandContext]:
+        """Grant stop actions, breakpoint changes and Worker access for one call."""
         with self._owner.command(execution_id, self.frames, expected=expected) as access:
-            yield access, self._worker.for_command(access)
+            with self.workspace.changes(access) as points:
+                yield CommandContext(access, self._worker.for_command(access), points)
 
     def request_stop(self, execution_id: UUID) -> bool:
         """Signal only the current execution."""

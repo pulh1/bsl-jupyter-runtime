@@ -5,13 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
-from onec_runtime.bsl.compilation.assembly.layout import (
-    NotebookLayout,
-    Placement,
-    assemble_notebook,
-)
-from onec_runtime.bsl.source.artifacts import OriginalSource
-from onec_runtime.bsl.source.mapping import SourceMap
+from onec_runtime.bsl.compilation.assembly.layout import NotebookLayout, assemble_notebook
+from onec_runtime.bsl.compilation.module.compiled_module import CompiledModule
 
 if TYPE_CHECKING:
     from onec_runtime.domain.worker.composition import WorkerComposition
@@ -43,19 +38,25 @@ class ModuleArtifact:
     """
 
     name: str
-    text: str
+    code: CompiledModule | NotebookLayout
     packed: PackedEpf
-    source: OriginalSource | None = None
-    source_map: SourceMap | None = None
-    placements: tuple[Placement, ...] = ()
+
+    @property
+    def text(self) -> str:
+        """Return the exact generated text whose coordinates the packer preserved."""
+        return self.code.executable.text if isinstance(self.code, CompiledModule) else self.code.text
 
 
 @dataclass(frozen=True, slots=True)
 class PublicationArtifacts:
     """All artifacts for one candidate, with a layout when notebook methods exist."""
 
-    layout: NotebookLayout | None
     modules: tuple[ModuleArtifact, ...]
+
+    @property
+    def layout(self) -> NotebookLayout | None:
+        """Use the same notebook layout for diagnostics and generation publication."""
+        return next((m.code for m in self.modules if isinstance(m.code, NotebookLayout)), None)
 
 
 def build_artifacts(
@@ -70,13 +71,8 @@ def build_artifacts(
             layout = snapshot.layout
         if layout is None or layout.text[:layout.placements[0].start] != header:
             layout = assemble_notebook(composition.methods, header, "\n")
-        modules.append(ModuleArtifact(
-            "Worker", layout.text, packer.pack(layout.text), placements=layout.placements
-        ))
+        modules.append(ModuleArtifact("Worker", layout, packer.pack(layout.text)))
     for module in composition.modules:
-        executable = module.compiled.executable
-        modules.append(ModuleArtifact(
-            module.name, executable.text, packer.pack(executable.text),
-            source=module.compiled.source, source_map=executable.source_map,
-        ))
-    return PublicationArtifacts(layout, tuple(modules))
+        code = module.compiled
+        modules.append(ModuleArtifact(module.name, code, packer.pack(code.executable.text)))
+    return PublicationArtifacts(tuple(modules))
