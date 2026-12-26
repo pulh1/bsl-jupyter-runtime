@@ -5,10 +5,12 @@
 All changes in this repository must preserve Clean Architecture and Domain-Driven Design (DDD) invariants.
 
 - Keep dependencies directed toward the domain and use cases. Keep infrastructure, transport, UI and runtime integration details outside the domain. Respect component ownership and the dependency rules in nested `AGENTS.md` files.
+- Treat package boundaries as boundaries of responsibility and knowledge. Identify which package owns each decision. Keep its rules and the state needed to make that decision with the owner. Other packages may rely on the guarantees of its public contract.
+- Pass only the facts and operations the receiving package needs for its own decisions. When behavior depends on a choice owned elsewhere, have the owner resolve it and supply the result or an operation bound to the selected context. Do not make the recipient interpret another package's internal modes, lifecycle or routing rules.
 - Use the domain vocabulary of the owning context. Give each invariant one owner. Enforce it where the relevant data is created or changed. Consumers of trusted internal results must not repeat the producer's checks. They enforce the new relationships they introduce.
 - Before adding a defensive check, identify a production path that can violate the invariant and the component responsible for it. Validate external inputs at the trust boundary. A hypothetical hand-built object or a test that bypasses the producer is insufficient reason to repeat its work in production.
 - Test guarantees at their owner and exercise handoffs through the real producer and consumer. Avoid passing intermediate state downstream solely to repeat earlier checks.
-- During implementation and review, check dependency direction and the affected domain invariants. Cover changes to these rules with focused tests.
+- During design, implementation and review, check dependency direction, logical dependencies across packages and the affected domain invariants. If changing one package's internal policy while preserving its contract would require changes in another package, identify the leaked decision and move it back to its owner. Cover changes to domain invariants and cross-package guarantees with focused tests.
 
 Obtain separate, explicit approval from the user **before** implementing each deviation. Identify the invariant, the affected code, the reason and consequences, and a compliant alternative. General task approval, an existing violation or a previous exception does not authorize another deviation.
 
